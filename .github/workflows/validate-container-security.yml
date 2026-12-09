@@ -17,7 +17,7 @@ jobs:
           docker pull aquasec/trivy:0.69.3
           docker pull alpine:latest
           scanner=$(docker inspect --format '{{index .RepoDigests 0}}' aquasec/trivy:0.69.3)
-          target=$(docker inspect --format '{{index .RepoDigests 0}}' alpine:3.23)
+          target=$(docker inspect --format '{{index .RepoDigests 0}}' alpine:latest)
           echo "scanner=$scanner" >> "$GITHUB_OUTPUT"
           echo "target=$target" >> "$GITHUB_OUTPUT"
           printf 'Fixture scanner: %s\nFixture target: %s\n' "$scanner" "$target" >> "$GITHUB_STEP_SUMMARY"
