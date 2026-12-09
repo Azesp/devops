@@ -1,0 +1,54 @@
+name: Reusable .NET dependency security
+on:
+  workflow_call:
+    inputs:
+      solution:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SOLUTION: ${{ inputs.solution }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore and collect vulnerabilities
+        run: |
+          mkdir -p "$RUNNER_TEMP/security"
+          dotnet restore "$SOLUTION" -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1900%3BNU1905
+          dotnet package list --project "$SOLUTION" --no-restore --vulnerable --include-transitive --format json > "$RUNNER_TEMP/security/nuget.json"
+      - name: Enforce severity gate
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          report = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "security/nuget.json").read_text())
+          if not isinstance(report.get("projects"), list) or not report["projects"]:
+              raise SystemExit("Missing project audit results")
+          counts = dict(low=0, moderate=0, high=0, critical=0)
+          for project in report["projects"]:
+              for framework in project.get("frameworks", []):
+                  for key in ("topLevelPackages", "transitivePackages"):
+                      for package in framework.get(key, []):
+                          for vulnerability in package.get("vulnerabilities", []):
+                              severity = vulnerability["severity"].lower()
+                              counts[severity] += 1
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## NuGet vulnerability findings\n\n" + "\n".join(f"- {k}: {v}" for k,v in counts.items()) + "\n")
+          if counts["high"] or counts["critical"]:
+              raise SystemExit("High or critical dependency vulnerability")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: nuget-security-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/security/
+          if-no-files-found: error
+          retention-days: 14
