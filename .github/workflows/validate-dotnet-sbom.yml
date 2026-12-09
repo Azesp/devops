@@ -26,6 +26,15 @@ jobs:
           bom = json.loads(pathlib.Path("sbom/bom.json").read_text())
           assert bom["bomFormat"] == "CycloneDX"
           assert isinstance(bom["components"], list)
+          spdx = json.loads(pathlib.Path("sbom/bom.spdx.json").read_text())
+          assert spdx["spdxVersion"] == "SPDX-2.3"
+          def flatten(components):
+              for component in components:
+                  yield (component["name"], component.get("version"))
+                  yield from flatten(component.get("components", []))
+          assert sorted(flatten(bom["components"]), key=repr) == sorted([(p["name"], p.get("versionInfo")) for p in spdx["packages"]], key=repr)
+          ids = {p["SPDXID"] for p in spdx["packages"]} | {"SPDXRef-DOCUMENT"}
+          assert all(r["spdxElementId"] in ids and r["relatedSpdxElement"] in ids for r in spdx["relationships"])
           compliance = json.loads(pathlib.Path("sbom/license-compliance.json").read_text())
           assert compliance["passed"] is True and not compliance["findings"]
           PY
