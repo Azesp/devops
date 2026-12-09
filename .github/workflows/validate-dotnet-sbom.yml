@@ -1,0 +1,47 @@
+name: Validate .NET SBOM
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    uses: ./.github/workflows/dotnet-sbom.yml
+    with:
+      solution: smoke-package/SmokePackage.csproj
+      contract-ref: ${{ github.sha }}
+  verify:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dotnet-sbom-${{ github.run_attempt }}
+          path: sbom
+      - run: |
+          python3 - <<'PY'
+          import json, pathlib
+          bom = json.loads(pathlib.Path("sbom/bom.json").read_text())
+          assert bom["bomFormat"] == "CycloneDX"
+          assert isinstance(bom["components"], list)
+          spdx = json.loads(pathlib.Path("sbom/bom.spdx.json").read_text())
+          assert spdx["spdxVersion"] == "SPDX-2.3"
+          def flatten(components):
+              for component in components:
+                  yield (component["name"], component.get("version"))
+                  yield from flatten(component.get("components", []))
+          root = bom.get("metadata", {}).get("component")
+          components = ([root] if root else []) + bom["components"]
+          assert sorted(flatten(components), key=repr) == sorted([(p["name"], p.get("versionInfo")) for p in spdx["packages"]], key=repr)
+          ids = {p["SPDXID"] for p in spdx["packages"]} | {"SPDXRef-DOCUMENT"}
+          assert all(r["spdxElementId"] in ids and r["relatedSpdxElement"] in ids for r in spdx["relationships"])
+          compliance = json.loads(pathlib.Path("sbom/license-compliance.json").read_text())
+          assert compliance["passed"] is True and not compliance["findings"]
+          PY
+      - name: Validate SPDX document with SPDX tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/spdx-validator"
+          "$RUNNER_TEMP/spdx-validator/bin/pip" install spdx-tools==0.8.3
+          "$RUNNER_TEMP/spdx-validator/bin/pyspdxtools" -i sbom/bom.spdx.json
