@@ -1,0 +1,26 @@
+name: Reusable NuGet pack
+on:
+  workflow_call:
+    inputs:
+      project:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT: ${{ inputs.project }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore "$PROJECT" -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high -p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905
+      - run: dotnet pack "$PROJECT" -c Release --no-restore -o "$RUNNER_TEMP/packages"
+      - name: Verify package exists
+        run: find "$RUNNER_TEMP/packages" -name '*.nupkg' -type f -print | grep .
