@@ -1,0 +1,32 @@
+name: Validate .NET code quality
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    uses: ./.github/workflows/dotnet-quality.yml
+    with:
+      solution: smoke/Smoke.csproj
+  verify:
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dotnet-quality-${{ github.run_attempt }}
+          path: quality
+      - run: |
+          test -s quality/build.binlog
+          python3 - <<'PY'
+          import json, pathlib
+          sarif = json.loads(pathlib.Path("quality/analyzers.sarif").read_text())
+          assert sarif.get("runs"), "Analyzer report missing runs"
+          reports = list(pathlib.Path("quality/format").rglob("*.json"))
+          assert reports, "Formatting report missing"
+          for report in reports:
+              json.loads(report.read_text())
+          PY

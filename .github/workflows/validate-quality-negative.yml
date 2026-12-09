@@ -1,0 +1,37 @@
+name: Validate negative code quality gates
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  negative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify analyzer failure
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          dotnet new classlib -n QualityFixture --no-restore
+          cd QualityFixture
+          printf 'root = true\n[*.cs]\ndotnet_diagnostic.CA1822.severity = error\n' > .editorconfig
+          printf 'public class Fixture { public int Value() => 42; }\n' > Class1.cs
+          dotnet restore
+          if dotnet build --no-restore -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -p:ErrorLog=analyzers.sarif; then
+            echo "Expected analyzer failure"; exit 1
+          fi
+          python3 -c 'import json; assert any(r.get("ruleId") == "CA1822" for run in json.load(open("analyzers.sarif"))["runs"] for r in run.get("results", []))'
+      - name: Verify formatting failure
+        run: |
+          cd "$RUNNER_TEMP/QualityFixture"
+          printf 'public class Fixture{public static int Value()=>42;}\n' > Class1.cs
+          set +e
+          dotnet format whitespace --no-restore --verify-no-changes --report format-report
+          result=$?
+          set -e
+          test "$result" = 2
+          python3 -c 'import json,pathlib; reports=list(pathlib.Path("format-report").glob("*.json")); assert reports; assert any(json.loads(p.read_text()) for p in reports)'
