@@ -5,6 +5,9 @@ on:
       project:
         required: true
         type: string
+      verify_smoke_consumer:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -24,3 +27,14 @@ jobs:
       - run: dotnet pack "$PROJECT" -c Release --no-restore -o "$RUNNER_TEMP/packages"
       - name: Verify package exists
         run: find "$RUNNER_TEMP/packages" -name '*.nupkg' -type f -print | grep .
+      - name: Verify isolated smoke consumer
+        if: inputs.verify_smoke_consumer
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          dotnet new console -n PackageConsumer --no-restore
+          cd PackageConsumer
+          dotnet add package Azesp.DevOps.Smoke --version 1.0.0 --source "$RUNNER_TEMP/packages" --no-restore
+          dotnet restore --source "$RUNNER_TEMP/packages" --packages "$RUNNER_TEMP/isolated-packages"
+          printf '%s\n' 'if (Azesp.DevOps.Smoke.Marker.Value != "verified") throw new System.Exception("Package contract failed");' > Program.cs
+          dotnet run --no-restore
