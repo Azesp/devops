@@ -24,8 +24,8 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Restore
-        run: dotnet restore -- "$SOLUTION"
+        run: dotnet restore "$SOLUTION"
       - name: Build
-        run: dotnet build --configuration Release --no-restore -- "$SOLUTION"
+        run: dotnet build "$SOLUTION" --configuration Release --no-restore
       - name: Test
-        run: dotnet test --configuration Release --no-build --no-restore -- "$SOLUTION"
+        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore
