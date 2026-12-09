@@ -1,6 +1,8 @@
 name: Validate expected test failure
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/12-test-reporting]
 permissions:
   contents: read
 jobs:
