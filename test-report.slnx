@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="test-report-smoke/TestReportSmoke.csproj" />
+  <Project Path="test-report-integration/Integration.csproj" />
+</Solution>

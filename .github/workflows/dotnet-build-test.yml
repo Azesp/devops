@@ -1,7 +1,22 @@
 name: Reusable .NET build and test
 on:
+  workflow_dispatch:
+    inputs:
+      solution:
+        description: Solution or project path
+        required: true
+        type: string
+        default: test-report.slnx
+      artifact-name:
+        description: Report artifact name
+        type: string
+        default: dotnet-test-results
   workflow_call:
     inputs:
+      artifact-name:
+        description: Unique test report artifact name
+        type: string
+        default: dotnet-test-results
       solution:
         description: Solution or project path relative to checkout
         required: true
@@ -28,4 +43,36 @@ jobs:
       - name: Build
         run: dotnet build "$SOLUTION" --configuration Release --no-restore
       - name: Test
-        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore
+        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore --logger trx --results-directory "$RUNNER_TEMP/test-results"
+      - name: Summarize test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, html, json, xml.etree.ElementTree as ET
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results").rglob("*.trx"))
+          if not reports:
+              raise SystemExit("Test reports missing")
+          totals = dict(total=0, passed=0, failed=0, notExecuted=0)
+          for report in reports:
+              counters = ET.parse(report).getroot().find(".//{*}Counters")
+              if counters is None:
+                  raise SystemExit("Missing TRX counters")
+              for key in ("total", "passed", "failed"):
+                  totals[key] += int(counters.attrib.get(key, "0"))
+              totals["notExecuted"] += sum(1 for result in ET.parse(report).getroot().findall(".//{*}UnitTestResult") if result.attrib.get("outcome") in ("NotExecuted", "Skipped"))
+          folder = pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results"
+          (folder / "summary.json").write_text(json.dumps(totals, indent=2))
+          rows = "".join(f"<tr><th>{html.escape(key)}</th><td>{value}</td></tr>" for key, value in totals.items())
+          (folder / "index.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8"><title>Azesp test report</title><h1>Test results</h1><table>' + rows + '</table></html>', encoding="utf-8")
+          if totals["total"] <= 0:
+              raise SystemExit("No tests discovered")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## Test results\n\n" + "\n".join(f"- {key}: {value}" for key, value in totals.items()) + "\n")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ inputs.artifact-name }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-results/
+          if-no-files-found: error
+          retention-days: 14
