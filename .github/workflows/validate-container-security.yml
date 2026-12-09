@@ -15,7 +15,7 @@ jobs:
       - id: resolve
         run: |
           docker pull aquasec/trivy:0.69.3
-          docker pull alpine:3.23
+          docker pull alpine:latest
           scanner=$(docker inspect --format '{{index .RepoDigests 0}}' aquasec/trivy:0.69.3)
           target=$(docker inspect --format '{{index .RepoDigests 0}}' alpine:3.23)
           echo "scanner=$scanner" >> "$GITHUB_OUTPUT"
