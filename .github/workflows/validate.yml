@@ -52,3 +52,21 @@ jobs:
           path: ${{ runner.temp }}/negative/
           if-no-files-found: error
           retention-days: 14
+
+  verify-report-artifacts:
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dotnet-test-results-${{ github.run_attempt }}
+          path: reports
+      - run: |
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path("reports")
+          assert len(list(root.rglob("*.trx"))) == 2
+          assert (root / "index.html").is_file()
+          totals = json.loads((root / "summary.json").read_text())
+          assert totals == {"total": 4, "passed": 3, "failed": 0, "notExecuted": 1}, totals
+          PY
