@@ -1,0 +1,36 @@
+name: Validate formatting workflow
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  format:
+    uses: ./.github/workflows/dotnet-format.yml
+    with:
+      project: smoke/Smoke.csproj
+
+  format-negative:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify formatting rejects invalid whitespace
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          dotnet new console -n FormatNegative
+          cd FormatNegative
+          printf 'root = true\n[*.cs]\nindent_style = space\nindent_size = 4\n' > .editorconfig
+          printf 'class Program{static void Main(){System.Console.WriteLine("test");}}\n' > Program.cs
+          dotnet build
+          set +e
+          dotnet format --no-restore --verify-no-changes --severity warn
+          result=$?
+          set -e
+          test "$result" -eq 2
