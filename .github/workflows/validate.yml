@@ -43,7 +43,7 @@ jobs:
           counters = ET.parse(reports[0]).getroot().find(".//{*}Counters")
           assert int(counters.attrib["failed"]) == 1
           assert int(counters.attrib["passed"]) == 1
-          assert int(counters.attrib["notExecuted"]) == 1
+          assert sum(1 for result in ET.parse(reports[0]).getroot().findall(".//{*}UnitTestResult") if result.attrib.get("outcome") in ("NotExecuted", "Skipped")) == 1
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
