@@ -1,0 +1,39 @@
+name: Reusable .NET coverage
+on:
+  workflow_call:
+    inputs:
+      project:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT: ${{ inputs.project }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet test "$PROJECT" -c Release --collect "XPlat Code Coverage" --results-directory "$RUNNER_TEMP/coverage"
+      - name: Verify and summarize coverage
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage").rglob("coverage.cobertura.xml"))
+          if not reports:
+              raise SystemExit("Coverage report missing")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for report in reports:
+                  root = ET.parse(report).getroot()
+                  valid = int(root.attrib["lines-valid"])
+                  covered = int(root.attrib["lines-covered"])
+                  if valid <= 0 or not 0 <= covered <= valid:
+                      raise SystemExit("Invalid or empty coverage")
+                  summary.write(f"Line coverage: {covered}/{valid} ({covered/valid:.2%})\n\n")
+          PY
