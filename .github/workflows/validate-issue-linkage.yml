@@ -1,0 +1,13 @@
+name: Validate issue linkage workflow
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  linkage:
+    if: github.event.pull_request.head.ref == 'ci/5-issue-linkage'
+    uses: ./.github/workflows/issue-linkage.yml
