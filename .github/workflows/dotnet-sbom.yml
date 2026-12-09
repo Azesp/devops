@@ -50,6 +50,8 @@ jobs:
           token: ${{ secrets.contract-read-token || github.token }}
           path: .azesp-contract
           persist-credentials: false
+      - name: Export SPDX inventory
+        run: python3 .azesp-contract/reporting/export_spdx.py "$RUNNER_TEMP/sbom/bom.json" "$RUNNER_TEMP/sbom/bom.spdx.json"
       - name: Enforce dependency license policy
         run: |
           python3 .azesp-contract/reporting/check_licenses.py "$RUNNER_TEMP/sbom/bom.json" .azesp-contract/reporting/license-policy.json "$RUNNER_TEMP/sbom/license-compliance.json"
