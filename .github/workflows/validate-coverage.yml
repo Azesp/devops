@@ -1,0 +1,52 @@
+name: Validate coverage workflow
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  coverage:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/dotnet-coverage.yml
+    with:
+      project: coverage-smoke/CoverageSmoke.csproj
+      report_to_pr: true
+
+  negative:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify coverage report validation
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, textwrap, tempfile, os
+          from unittest.mock import patch
+          source = pathlib.Path(".github/workflows/dotnet-coverage.yml").read_text()
+          script = textwrap.dedent(re.search(r"python3 - <<'PY'\n(.*?)\n          PY", source, re.S).group(1))
+          with tempfile.TemporaryDirectory() as d:
+              root = pathlib.Path(d)
+              folder = root / "coverage"
+              folder.mkdir()
+              report = folder / "coverage.cobertura.xml"
+              for name, xml, expected in [
+                  ("missing", None, False),
+                  ("empty", '<coverage lines-valid="0" lines-covered="0"/>', False),
+                  ("invalid", '<coverage lines-valid="2" lines-covered="3"/>', False),
+                  ("valid", '<coverage lines-valid="2" lines-covered="1"/>', True),
+              ]:
+                  if xml is not None:
+                      report.write_text(xml)
+                  with patch.dict(os.environ, {"RUNNER_TEMP":d,"GITHUB_STEP_SUMMARY":str(root / "summary")}):
+                      try:
+                          exec(compile(script,"coverage-validator","exec"),{})
+                          accepted = True
+                      except SystemExit:
+                          accepted = False
+                  assert accepted == expected, name
+                  print(name, "passed")
+          PY
