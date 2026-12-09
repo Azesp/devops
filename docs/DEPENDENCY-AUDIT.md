@@ -1,0 +1,2 @@
+# Dependency audit
+The reusable workflow enables NuGet audit for direct and transitive dependencies. High and critical findings (NU1903/NU1904) and audit retrieval failures (NU1900/NU1905) fail restore. This is dependency scanning only, not SAST or secret scanning. Existing callers pinned to older commits must opt into the new reviewed revision. Validate with a real dependency-bearing sandbox project before rollout.

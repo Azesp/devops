@@ -24,7 +24,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Restore
-        run: dotnet restore "$SOLUTION"
+        run: dotnet restore "$SOLUTION" -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high -p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905
       - name: Build
         run: dotnet build "$SOLUTION" --configuration Release --no-restore
       - name: Test
