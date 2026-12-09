@@ -30,7 +30,7 @@ jobs:
       - run: mkdir -p "$RUNNER_TEMP/quality"
       - run: dotnet restore "$SOLUTION"
       - name: Analyze
-        run: dotnet build "$SOLUTION" --no-restore -c Release -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -warnaserror -bl:"$RUNNER_TEMP/quality/build.binlog"
+        run: dotnet build "$SOLUTION" --no-restore -c Release -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -warnaserror -bl:"$RUNNER_TEMP/quality/build.binlog" -p:ErrorLog="$RUNNER_TEMP/quality/analyzers.sarif"
       - name: Verify formatting
         if: success() || failure()
         run: dotnet format "$SOLUTION" --no-restore --verify-no-changes --report "$RUNNER_TEMP/quality/format"
