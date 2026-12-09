@@ -1,0 +1,55 @@
+name: Validate issue linkage workflow
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  linkage:
+    if: github.event.pull_request.head.ref == 'ci/5-issue-linkage'
+    uses: ./.github/workflows/issue-linkage.yml
+
+  negative:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test validator rejection cases with mocked API
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, tempfile, json, os, io
+          from unittest.mock import patch
+          from urllib.error import HTTPError
+          source = pathlib.Path(".github/workflows/issue-linkage.yml").read_text()
+          script = re.search(r"python3 - <<'PY'\n(.*?)\n          PY", source, re.S).group(1)
+          import textwrap
+          script = textwrap.dedent(script)
+          cases = [
+              ("missing", "", {}, False),
+              ("closed", "Refs #1", {"state":"closed"}, False),
+              ("pull request", "Refs #1", {"state":"open","pull_request":{}}, False),
+              ("nonexistent", "Refs #1", None, False),
+              ("valid", "Refs #1", {"state":"open"}, True),
+          ]
+          with tempfile.TemporaryDirectory() as d:
+              event = pathlib.Path(d) / "event.json"
+              env = {"GITHUB_EVENT_PATH":str(event),"GITHUB_API_URL":"https://example.invalid","GITHUB_REPOSITORY":"test/repo","GH_TOKEN":"mock"}
+              for name, body, payload, expected in cases:
+                  event.write_text(json.dumps({"pull_request":{"body":body}}))
+                  def response(*args, **kwargs):
+                      if payload is None:
+                          raise HTTPError("https://example.invalid",404,"Not found",{},None)
+                      return io.BytesIO(json.dumps(payload).encode())
+                  with patch.dict(os.environ,env), patch("urllib.request.urlopen",side_effect=response):
+                      try:
+                          exec(compile(script,"validator","exec"),{})
+                          accepted = True
+                      except (SystemExit, HTTPError):
+                          accepted = False
+                  assert accepted == expected, name
+                  print(name, "passed")
+          PY
