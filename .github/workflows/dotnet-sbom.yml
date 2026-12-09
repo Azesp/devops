@@ -5,6 +5,9 @@ on:
       solution:
         type: string
         required: true
+      contract-ref:
+        type: string
+        required: true
     secrets:
       contract-read-token:
         required: false
@@ -35,6 +38,21 @@ jobs:
           dotnet restore "$SOLUTION"
           dotnet tool install --tool-path "$RUNNER_TEMP/sbom-tools" CycloneDX --version 5.2.0
           "$RUNNER_TEMP/sbom-tools/dotnet-CycloneDX" "$SOLUTION" -o "$RUNNER_TEMP/sbom" -j
+      - name: Validate contract revision
+        env:
+          CONTRACT_REF: ${{ inputs.contract-ref || github.sha }}
+        run: |
+          [[ "$CONTRACT_REF" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/devops
+          ref: ${{ inputs.contract-ref || github.sha }}
+          token: ${{ secrets.contract-read-token || github.token }}
+          path: .azesp-contract
+          persist-credentials: false
+      - name: Enforce dependency license policy
+        run: |
+          python3 .azesp-contract/reporting/check_licenses.py "$RUNNER_TEMP/sbom/bom.json" .azesp-contract/reporting/license-policy.json "$RUNNER_TEMP/sbom/license-compliance.json"
       - name: Publish inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
