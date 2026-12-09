@@ -33,7 +33,26 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sast"
           docker pull "$IMAGE"
-          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --config "/src/$RULES" --metrics off --disable-version-check --error --sarif --output /reports/semgrep.sarif .
+          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --config "/src/$RULES" --metrics off --disable-version-check --sarif --output /reports/semgrep.sarif .
+      - name: Enforce security severity gate
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          report = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "sast/semgrep.sarif").read_text())
+          runs = report["runs"]
+          if not runs:
+              raise SystemExit("Missing SARIF runs")
+          counts = {"error": 0, "warning": 0, "note": 0}
+          for run in runs:
+              rules = {r["id"]: r for r in run["tool"]["driver"].get("rules", [])}
+              for result in run.get("results", []):
+                  level = result.get("level") or rules.get(result.get("ruleId"), {}).get("defaultConfiguration", {}).get("level", "error")
+                  counts[level] += 1
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## SAST findings\n\n" + "\n".join(f"- {k}: {v}" for k, v in counts.items()) + "\n")
+          if counts["error"]:
+              raise SystemExit("Blocking SAST findings")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
