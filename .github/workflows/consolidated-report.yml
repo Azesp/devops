@@ -1,0 +1,70 @@
+name: Consolidated engineering report
+on:
+  workflow_call:
+    inputs:
+      artifact-pattern:
+        type: string
+        default: quality-report-*
+      expected-categories:
+        type: string
+        required: true
+      contract-ref:
+        type: string
+        required: true
+    secrets:
+      contract-read-token:
+        required: false
+permissions:
+  contents: read
+jobs:
+  consolidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate contract revision
+        env:
+          REF: ${{ inputs.contract-ref }}
+        run: '[[ "$REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/devops
+          ref: ${{ inputs.contract-ref }}
+          token: ${{ secrets.contract-read-token || github.token }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ${{ inputs.artifact-pattern }}
+          path: incoming
+          merge-multiple: false
+      - name: Aggregate evidence
+        env:
+          EXPECTED: ${{ inputs.expected-categories }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/report-env"
+          "$RUNNER_TEMP/report-env/bin/pip" install -r reporting/requirements.txt
+          read -r -a categories <<< "$EXPECTED"
+          "$RUNNER_TEMP/report-env/bin/python" reporting/consolidate.py --input incoming --output consolidated --expected "${categories[@]}"
+      - name: Publish summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("consolidated/summary.json")
+          if not path.is_file():
+              raise SystemExit("Consolidated evidence missing")
+          result = json.loads(path.read_text())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("## Engineering quality gate", file=f)
+              print("PASS" if result["passed"] else "FAIL", file=f)
+              for report in result["reports"]:
+                  print(f"- {report['category']}: {report['status']}", file=f)
+              for category in result["missing"]:
+                  print(f"- Missing: {category}", file=f)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated/
+          retention-days: 14
+          if-no-files-found: error
