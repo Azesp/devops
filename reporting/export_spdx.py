@@ -27,7 +27,12 @@ def convert(bom):
             packages.append(package)
             relationships.append({"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": sid})
             visit(c.get("components", []))
+    root = bom.get("metadata", {}).get("component")
+    if root:
+        visit([root])
     visit(bom.get("components", []))
+    if not packages:
+        raise ValueError("SBOM has no project or dependency components")
     for d in bom.get("dependencies", []):
         for target in d.get("dependsOn", []):
             if d.get("ref") in refs and target in refs:
