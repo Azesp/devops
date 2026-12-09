@@ -1,0 +1,16 @@
+rules:
+  - id: azesp-csharp-insecure-tls-validation
+    languages: [csharp]
+    severity: ERROR
+    message: Do not disable TLS certificate validation.
+    pattern: HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+  - id: azesp-csharp-weak-hash-md5
+    languages: [csharp]
+    severity: WARNING
+    message: Review MD5 usage; do not use for security-sensitive hashing.
+    pattern: MD5.Create(...)
+  - id: azesp-csharp-weak-hash-sha1
+    languages: [csharp]
+    severity: WARNING
+    message: Review SHA1 usage; do not use for security-sensitive hashing.
+    pattern: SHA1.Create(...)

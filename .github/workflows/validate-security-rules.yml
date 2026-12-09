@@ -1,0 +1,26 @@
+name: Validate security rules
+on:
+  pull_request:
+    paths:
+      - 'security/**'
+      - '.github/workflows/validate-security-rules.yml'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install test scanner
+        run: |
+          docker pull semgrep/semgrep:1.120.0
+      - name: Validate rules and fixtures
+        env:
+          SEMGREP_SEND_METRICS: 'off'
+        run: |
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" -w /src semgrep/semgrep:1.120.0 semgrep --test --metrics off --disable-version-check security/rules
