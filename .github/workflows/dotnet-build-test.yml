@@ -42,8 +42,9 @@ jobs:
               counters = ET.parse(report).getroot().find(".//{*}Counters")
               if counters is None:
                   raise SystemExit("Missing TRX counters")
-              for key in totals:
+              for key in ("total", "passed", "failed"):
                   totals[key] += int(counters.attrib.get(key, "0"))
+              totals["notExecuted"] += sum(1 for result in ET.parse(report).getroot().findall(".//{*}UnitTestResult") if result.attrib.get("outcome") in ("NotExecuted", "Skipped"))
           folder = pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results"
           (folder / "summary.json").write_text(json.dumps(totals, indent=2))
           rows = "".join(f"<tr><th>{html.escape(key)}</th><td>{value}</td></tr>" for key, value in totals.items())
