@@ -14,4 +14,4 @@ jobs:
   pack:
     uses: ./.github/workflows/nuget-pack.yml
     with:
-      project: smoke/Smoke.csproj
+      project: smoke-package/SmokePackage.csproj
