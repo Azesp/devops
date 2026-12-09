@@ -28,4 +28,29 @@ jobs:
       - name: Build
         run: dotnet build "$SOLUTION" --configuration Release --no-restore
       - name: Test
-        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore
+        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore --logger "trx;LogFilePrefix=tests" --results-directory "$RUNNER_TEMP/test-results"
+      - name: Summarize test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results").rglob("*.trx"))
+          if not reports:
+              raise SystemExit("Test reports missing")
+          totals = dict(total=0, passed=0, failed=0, notExecuted=0)
+          for report in reports:
+              counters = ET.parse(report).getroot().find(".//{*}Counters")
+              if counters is None:
+                  raise SystemExit("Missing TRX counters")
+              for key in totals:
+                  totals[key] += int(counters.attrib.get(key, "0"))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## Test results\n\n" + "\n".join(f"- {key}: {value}" for key, value in totals.items()) + "\n")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dotnet-test-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-results/**/*.trx
+          if-no-files-found: error
+          retention-days: 14
