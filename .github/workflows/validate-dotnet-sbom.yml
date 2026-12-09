@@ -38,3 +38,8 @@ jobs:
           compliance = json.loads(pathlib.Path("sbom/license-compliance.json").read_text())
           assert compliance["passed"] is True and not compliance["findings"]
           PY
+      - name: Validate SPDX document with SPDX tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/spdx-validator"
+          "$RUNNER_TEMP/spdx-validator/bin/pip" install spdx-tools==0.8.3
+          "$RUNNER_TEMP/spdx-validator/bin/pyspdxtools" -i sbom/bom.spdx.json
