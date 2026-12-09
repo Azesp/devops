@@ -32,7 +32,9 @@ jobs:
               for component in components:
                   yield (component["name"], component.get("version"))
                   yield from flatten(component.get("components", []))
-          assert sorted(flatten(bom["components"]), key=repr) == sorted([(p["name"], p.get("versionInfo")) for p in spdx["packages"]], key=repr)
+          root = bom.get("metadata", {}).get("component")
+          components = ([root] if root else []) + bom["components"]
+          assert sorted(flatten(components), key=repr) == sorted([(p["name"], p.get("versionInfo")) for p in spdx["packages"]], key=repr)
           ids = {p["SPDXID"] for p in spdx["packages"]} | {"SPDXRef-DOCUMENT"}
           assert all(r["spdxElementId"] in ids and r["relatedSpdxElement"] in ids for r in spdx["relationships"])
           compliance = json.loads(pathlib.Path("sbom/license-compliance.json").read_text())
