@@ -1,6 +1,11 @@
 name: Validate expected test failure
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/validate-test-failure.yml'
+      - '.github/workflows/dotnet-build-test.yml'
+      - 'test-report-failure/**'
   push:
     branches: [ci/12-test-reporting]
 permissions:
