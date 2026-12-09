@@ -7,9 +7,13 @@ permissions:
   contents: read
 jobs:
   coverage:
+    permissions:
+      contents: read
+      pull-requests: write
     uses: ./.github/workflows/dotnet-coverage.yml
     with:
       project: coverage-smoke/CoverageSmoke.csproj
+      report_to_pr: true
 
   negative:
     runs-on: ubuntu-latest
