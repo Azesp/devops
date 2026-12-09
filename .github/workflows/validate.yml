@@ -9,7 +9,7 @@ jobs:
   smoke:
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
-      solution: smoke/Smoke.csproj
+      solution: test-report-smoke/TestReportSmoke.csproj
 
   pack:
     uses: ./.github/workflows/nuget-pack.yml
