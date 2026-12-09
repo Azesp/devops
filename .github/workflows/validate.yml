@@ -10,3 +10,8 @@ jobs:
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: smoke/Smoke.csproj
+
+  pack:
+    uses: ./.github/workflows/nuget-pack.yml
+    with:
+      project: smoke/Smoke.csproj
