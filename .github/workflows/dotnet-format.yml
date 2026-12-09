@@ -1,0 +1,24 @@
+name: Reusable .NET formatting
+on:
+  workflow_call:
+    inputs:
+      project:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PROJECT: ${{ inputs.project }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore "$PROJECT"
+      - run: dotnet format "$PROJECT" --no-restore --verify-no-changes --severity warn
