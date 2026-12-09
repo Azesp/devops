@@ -10,3 +10,8 @@ jobs:
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: smoke/Smoke.csproj
+
+  format:
+    uses: ./.github/workflows/dotnet-format.yml
+    with:
+      project: smoke/Smoke.csproj
