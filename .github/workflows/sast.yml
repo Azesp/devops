@@ -1,0 +1,43 @@
+name: Reusable static security analysis
+on:
+  workflow_call:
+    inputs:
+      scanner-image:
+        description: Approved Semgrep image pinned by digest
+        required: true
+        type: string
+      rules-path:
+        description: Repository-relative reviewed Semgrep rules file
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: ${{ inputs.scanner-image }}
+      RULES: ${{ inputs.rules-path }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate scanner and rules
+        run: |
+          [[ "$IMAGE" =~ ^(docker\.io/)?semgrep/semgrep@sha256:[0-9a-f]{64}$ ]]
+          [[ "$RULES" =~ ^[a-zA-Z0-9_./-]+\.ya?ml$ ]]
+          resolved="$(realpath "$RULES")"
+          [[ "$resolved" == "$GITHUB_WORKSPACE/"* && -f "$resolved" ]]
+      - name: Scan source
+        run: |
+          mkdir -p "$RUNNER_TEMP/sast"
+          docker pull "$IMAGE"
+          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --config "/src/$RULES" --metrics off --disable-version-check --error --sarif --output /reports/semgrep.sarif .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: sast-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sast/
+          if-no-files-found: error
+          retention-days: 14
