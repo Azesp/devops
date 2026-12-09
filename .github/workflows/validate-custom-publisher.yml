@@ -1,0 +1,28 @@
+name: Validate custom publisher
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p fixture
+          cp reporting/examples/dbdeploy.json fixture/report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dbdeploy-contract-fixture
+          path: fixture/
+          if-no-files-found: error
+  publish:
+    needs: fixture
+    uses: ./.github/workflows/custom-report.yml
+    with:
+      artifact-name: dbdeploy-contract-fixture
+      contract-ref: ${{ github.sha }}
