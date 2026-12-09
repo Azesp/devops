@@ -1,0 +1,24 @@
+name: Validate report contract
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/report-venv"
+          "$RUNNER_TEMP/report-venv/bin/pip" install -r reporting/requirements.txt
+          "$RUNNER_TEMP/report-venv/bin/python" reporting/validate_report.py reporting/examples/api-tester.json
+          "$RUNNER_TEMP/report-venv/bin/python" reporting/validate_report.py reporting/examples/dbdeploy.json
+          echo '{}' > "$RUNNER_TEMP/invalid.json"
+          if "$RUNNER_TEMP/report-venv/bin/python" reporting/validate_report.py "$RUNNER_TEMP/invalid.json"; then
+            exit 1
+          fi
