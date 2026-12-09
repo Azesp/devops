@@ -16,6 +16,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Validate immutable reference
+        env:
+          CONTRACT_REF: ${{ inputs.contract-ref }}
+        run: |
+          [[ "$CONTRACT_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
       - name: Checkout reporting contract
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
