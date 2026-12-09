@@ -1,0 +1,45 @@
+name: Reusable .NET SBOM
+on:
+  workflow_call:
+    inputs:
+      solution:
+        type: string
+        required: true
+    secrets:
+      contract-read-token:
+        required: false
+  workflow_dispatch:
+    inputs:
+      solution:
+        type: string
+        required: true
+        default: smoke-package/SmokePackage.csproj
+permissions:
+  contents: read
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SOLUTION: ${{ inputs.solution }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Generate CycloneDX inventory
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom"
+          dotnet restore "$SOLUTION"
+          dotnet tool install --tool-path "$RUNNER_TEMP/sbom-tools" CycloneDX --version 5.2.0
+          "$RUNNER_TEMP/sbom-tools/dotnet-CycloneDX" "$SOLUTION" -o "$RUNNER_TEMP/sbom" -j
+      - name: Publish inventory
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dotnet-sbom-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sbom/
+          if-no-files-found: error
+          retention-days: 14
