@@ -34,8 +34,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/container-security"
           docker pull "$SCANNER"
-          docker run --rm --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --image-src remote --scanners vuln --format json --output /reports/trivy.json --exit-code 0 "$TARGET"
-          docker run --rm --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" convert --format sarif --output /reports/trivy.sarif /reports/trivy.json
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --image-src remote --scanners vuln --format json --output /reports/trivy.json --exit-code 0 "$TARGET"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" convert --format sarif --output /reports/trivy.sarif /reports/trivy.json
       - name: Enforce vulnerability gate and publish summary
         run: |
           python3 - <<'PY'
