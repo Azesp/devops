@@ -1,5 +1,6 @@
 import json
 import sys
+from spdx_expression import permitted
 from pathlib import Path
 
 def check(bom, policy):
@@ -11,7 +12,7 @@ def check(bom, policy):
         for component in components:
             licenses = component.get("licenses", [])
             ids = [entry.get("expression") or entry.get("license", {}).get("id") for entry in licenses]
-            if not ids or any(value not in allowed for value in ids):
+            if not ids or any(not permitted(value, allowed) for value in ids):
                 findings.append({"component": component["name"], "version": component.get("version"), "licenses": ids, "status": "blocked"})
             visit(component.get("components", []))
     visit(bom["components"])
