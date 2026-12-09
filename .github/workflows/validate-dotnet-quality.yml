@@ -23,6 +23,8 @@ jobs:
           test -s quality/build.binlog
           python3 - <<'PY'
           import json, pathlib
+          sarif = json.loads(pathlib.Path("quality/analyzers.sarif").read_text())
+          assert sarif.get("runs"), "Analyzer report missing runs"
           reports = list(pathlib.Path("quality/format").rglob("*.json"))
           assert reports, "Formatting report missing"
           for report in reports:
