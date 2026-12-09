@@ -37,3 +37,9 @@ jobs:
                       raise SystemExit("Invalid or empty coverage")
                   summary.write(f"Line coverage: {covered}/{valid} ({covered/valid:.2%})\n\n")
           PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dotnet-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage/**/coverage.cobertura.xml
+          if-no-files-found: error
+          retention-days: 14
