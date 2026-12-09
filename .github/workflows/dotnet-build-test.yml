@@ -2,6 +2,10 @@ name: Reusable .NET build and test
 on:
   workflow_call:
     inputs:
+      artifact-name:
+        description: Unique test report artifact name
+        type: string
+        default: dotnet-test-results
       solution:
         description: Solution or project path relative to checkout
         required: true
@@ -57,7 +61,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: dotnet-test-results-${{ github.run_attempt }}
+          name: ${{ inputs.artifact-name }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/test-results/
           if-no-files-found: error
           retention-days: 14
