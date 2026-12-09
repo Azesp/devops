@@ -19,7 +19,7 @@ jobs:
           mkdir -p incoming/dbdeploy incoming/api-tester
           cp reporting/examples/dbdeploy.json incoming/dbdeploy/report.json
           cp reporting/examples/api-tester.json incoming/api-tester/report.json
-          "$RUNNER_TEMP/report-env/bin/python" reporting/consolidate.py --input incoming --output consolidated --expected dbdeploy api-tester
+          "$RUNNER_TEMP/report-env/bin/python" reporting/consolidate.py --input incoming --output consolidated --expected database api
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
