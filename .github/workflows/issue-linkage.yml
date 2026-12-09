@@ -1,0 +1,33 @@
+name: Validate issue linkage
+on:
+  workflow_call:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  issue-link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate linked open issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+          body = event.get("pull_request", {}).get("body") or ""
+          refs = re.findall(r"(?im)^\s*(?:closes|fixes|resolves|refs)\s+#([1-9][0-9]*)\b", body)
+          if not refs:
+              raise SystemExit("PR requires Closes #N or Refs #N on its own line")
+          for number in set(refs):
+              url = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues/" + number
+              req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  issue = json.load(response)
+              if "pull_request" in issue or issue.get("state") != "open":
+                  raise SystemExit("Reference must identify an open issue")
+          print("Issue linkage validated")
+          PY
