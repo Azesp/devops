@@ -1,0 +1,32 @@
+name: Validate expected test failure
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  expected-failure:
+    uses: ./.github/workflows/dotnet-build-test.yml
+    with:
+      solution: test-report-failure/Failure.csproj
+      artifact-name: expected-failure
+  verify:
+    if: always()
+    needs: expected-failure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check failure propagated
+        env:
+          RESULT: ${{ needs.expected-failure.result }}
+        run: test "$RESULT" = failure
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: expected-failure-${{ github.run_attempt }}
+          path: reports
+      - run: |
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path("reports")
+          assert list(root.rglob("*.trx"))
+          assert (root / "index.html").is_file()
+          assert json.loads((root / "summary.json").read_text()) == {"total": 1, "passed": 0, "failed": 1, "notExecuted": 0}
+          PY
