@@ -1,0 +1,12 @@
+name: Validate reusable workflow
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    uses: ./.github/workflows/dotnet-build-test.yml
+    with:
+      solution: smoke/Smoke.csproj

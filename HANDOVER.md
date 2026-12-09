@@ -1,2 +1,2 @@
 # Handover
-Read AGENTS.md and canonical governance before implementation. Record actual validation evidence.
+Review workflow and pinned action references. Validate in factory-sandbox before production adoption; private Actions sharing may require owner configuration. Follow canonical governance. No publishing yet.

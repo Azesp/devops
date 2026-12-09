@@ -1,0 +1,2 @@
+# .NET CI
+Reusable workflow for Linux-compatible .NET 10 solutions. Caller supplies solution path and controls PR/main triggers and concurrency. Pin the reusable workflow to a reviewed commit. Private repository Actions access must be enabled for callers. No package credentials, publishing, Windows/WPF or integration containers yet. Validate via factory-sandbox before adoption. Restore/build/test failures block caller checks.
