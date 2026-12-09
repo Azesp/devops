@@ -33,7 +33,7 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY'
-          import os, pathlib, xml.etree.ElementTree as ET
+          import os, pathlib, html, json, xml.etree.ElementTree as ET
           reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results").rglob("*.trx"))
           if not reports:
               raise SystemExit("Test reports missing")
@@ -44,6 +44,12 @@ jobs:
                   raise SystemExit("Missing TRX counters")
               for key in totals:
                   totals[key] += int(counters.attrib.get(key, "0"))
+          folder = pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results"
+          (folder / "summary.json").write_text(json.dumps(totals, indent=2))
+          rows = "".join(f"<tr><th>{html.escape(key)}</th><td>{value}</td></tr>" for key, value in totals.items())
+          (folder / "index.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8"><title>Azesp test report</title><h1>Test results</h1><table>' + rows + '</table></html>', encoding="utf-8")
+          if totals["total"] <= 0:
+              raise SystemExit("No tests discovered")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("## Test results\n\n" + "\n".join(f"- {key}: {value}" for key, value in totals.items()) + "\n")
           PY
@@ -51,6 +57,6 @@ jobs:
         if: always()
         with:
           name: dotnet-test-results-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/test-results/**/*.trx
+          path: ${{ runner.temp }}/test-results/
           if-no-files-found: error
           retention-days: 14
