@@ -18,6 +18,7 @@ jobs:
           "$RUNNER_TEMP/report-venv/bin/pip" install -r reporting/requirements.txt
           "$RUNNER_TEMP/report-venv/bin/python" reporting/validate_report.py reporting/examples/api-tester.json
           "$RUNNER_TEMP/report-venv/bin/python" reporting/validate_report.py reporting/examples/dbdeploy.json
+          "$RUNNER_TEMP/report-venv/bin/python" -m unittest discover -s reporting -p "test_*.py"
           echo '{}' > "$RUNNER_TEMP/invalid.json"
           if "$RUNNER_TEMP/report-venv/bin/python" reporting/validate_report.py "$RUNNER_TEMP/invalid.json"; then
             exit 1
