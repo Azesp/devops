@@ -28,7 +28,7 @@ jobs:
       - name: Build
         run: dotnet build "$SOLUTION" --configuration Release --no-restore
       - name: Test
-        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore --logger "trx;LogFilePrefix=tests" --results-directory "$RUNNER_TEMP/test-results"
+        run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore --logger trx --results-directory "$RUNNER_TEMP/test-results"
       - name: Summarize test results
         if: always()
         run: |
