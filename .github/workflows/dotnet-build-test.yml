@@ -1,5 +1,16 @@
 name: Reusable .NET build and test
 on:
+  workflow_dispatch:
+    inputs:
+      solution:
+        description: Solution or project path
+        required: true
+        type: string
+        default: test-report.slnx
+      artifact-name:
+        description: Report artifact name
+        type: string
+        default: dotnet-test-results
   workflow_call:
     inputs:
       artifact-name:
