@@ -1,0 +1,28 @@
+name: Validate .NET SBOM
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    uses: ./.github/workflows/dotnet-sbom.yml
+    with:
+      solution: smoke-package/SmokePackage.csproj
+  verify:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dotnet-sbom-${{ github.run_attempt }}
+          path: sbom
+      - run: |
+          python3 - <<'PY'
+          import json, pathlib
+          bom = json.loads(pathlib.Path("sbom/bom.json").read_text())
+          assert bom["bomFormat"] == "CycloneDX"
+          assert isinstance(bom["components"], list)
+          PY
