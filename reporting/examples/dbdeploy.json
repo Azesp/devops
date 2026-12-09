@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "runId": "example-run",
+  "status": "passed",
+  "durationMs": 100,
+  "summary": {
+    "total": 2,
+    "passed": 2,
+    "failed": 0,
+    "warnings": 0,
+    "skipped": 0
+  },
+  "findings": [],
+  "artifacts": [],
+  "qualityGate": {
+    "passed": true
+  },
+  "tool": {
+    "name": "DbDeploy",
+    "version": "example"
+  },
+  "category": "database"
+}
