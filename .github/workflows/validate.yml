@@ -16,3 +16,39 @@ jobs:
     with:
       project: smoke-package/SmokePackage.csproj
       verify_smoke_consumer: true
+
+  negative-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify failed tests retain TRX
+        env:
+          AZESP_TEST_FAILURE: '1'
+        run: |
+          set -euo pipefail
+          if dotnet test test-report-smoke/TestReportSmoke.csproj --logger trx --results-directory "$RUNNER_TEMP/negative"; then
+            echo "Expected test failure"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "negative").rglob("*.trx"))
+          assert reports, "Missing failure report"
+          counters = ET.parse(reports[0]).getroot().find(".//{*}Counters")
+          assert int(counters.attrib["failed"]) == 1
+          assert int(counters.attrib["passed"]) == 1
+          assert int(counters.attrib["notExecuted"]) == 1
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: negative-test-results
+          path: ${{ runner.temp }}/negative/
+          if-no-files-found: error
+          retention-days: 14
