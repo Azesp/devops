@@ -15,3 +15,4 @@ jobs:
     uses: ./.github/workflows/nuget-pack.yml
     with:
       project: smoke-package/SmokePackage.csproj
+      verify_smoke_consumer: true
