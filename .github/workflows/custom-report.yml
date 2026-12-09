@@ -1,6 +1,10 @@
 name: Publish custom engineering report
 on:
   workflow_call:
+    secrets:
+      contract-read-token:
+        required: false
+        description: Read-only token scoped to Azesp/devops for private cross-repository callers
     inputs:
       artifact-name:
         type: string
@@ -25,6 +29,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Azesp/devops
+          token: ${{ secrets.contract-read-token || github.token }}
           ref: ${{ inputs.contract-ref }}
           path: contract
           persist-credentials: false
