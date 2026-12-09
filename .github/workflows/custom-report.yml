@@ -1,0 +1,45 @@
+name: Publish custom engineering report
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        type: string
+        required: true
+      contract-ref:
+        type: string
+        required: true
+        description: Trusted immutable Azesp/devops commit SHA
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout reporting contract
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/devops
+          ref: ${{ inputs.contract-ref }}
+          path: contract
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: incoming
+      - name: Validate report
+        run: |
+          python3 -m venv "$RUNNER_TEMP/report-venv"
+          "$RUNNER_TEMP/report-venv/bin/pip" install -r contract/reporting/requirements.txt
+          "$RUNNER_TEMP/report-venv/bin/python" contract/reporting/validate_report.py incoming/report.json
+      - name: Enforce producer gate
+        run: |
+          python3 - <<'PY'
+          import json, os
+          report = json.load(open("incoming/report.json"))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## Custom report\\n\\n".replace("\\n", "\n"))
+              summary.write("Status: " + report["status"] + "\n")
+          if not report["qualityGate"]["passed"]:
+              raise SystemExit("Custom report quality gate failed")
+          PY
