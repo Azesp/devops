@@ -1,0 +1,45 @@
+name: Reusable container security
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+      scanner-image:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      image:
+        required: true
+        type: string
+      scanner-image:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TARGET: ${{ inputs.image }}
+      SCANNER: ${{ inputs.scanner-image }}
+    steps:
+      - name: Validate immutable image references
+        run: |
+          [[ "$SCANNER" =~ ^(docker.io/)?aquasec/trivy@sha256:[a-f0-9]{64}$ ]]
+          [[ "$TARGET" =~ ^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$ ]]
+      - name: Scan image
+        run: |
+          mkdir -p "$RUNNER_TEMP/container-security"
+          docker pull "$SCANNER"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --image-src remote --scanners vuln --format json --output /reports/trivy.json --severity HIGH,CRITICAL --exit-code 1 "$TARGET"
+      - name: Publish scan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: container-security-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/container-security/
+          retention-days: 14
+          if-no-files-found: error
