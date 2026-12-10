@@ -30,3 +30,27 @@ jobs:
           for report in reports:
               json.loads(report.read_text())
           PY
+  consolidate-quality:
+    needs: quality
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: code-quality
+      artifact-pattern: quality-report-code-quality-*
+  verify-envelope:
+    needs: consolidate-quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("consolidated/summary.json").read_text())
+          assert result["passed"] is True
+          assert result["missing"] == []
+          assert result["reports"][0]["category"] == "code-quality"
+          assert result["reports"][0]["summary"] == {"total":2,"passed":2,"failed":0,"skipped":0,"warnings":0}
+          PY
