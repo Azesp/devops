@@ -37,3 +37,16 @@ jobs:
           assert (root / "index.html").is_file()
           assert json.loads((root / "summary.json").read_text()) == {"total": 1, "passed": 0, "failed": 1, "notExecuted": 0}
           PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: quality-report-test-expected-failure
+          path: envelope
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("envelope/report.json").read_text())
+          assert report["status"] == "failed"
+          assert report["qualityGate"]["passed"] is False
+          assert report["summary"] == {"total":1,"passed":0,"failed":1,"skipped":0,"warnings":0}
+          PY
