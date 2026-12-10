@@ -1,0 +1,74 @@
+name: Validate negative build evidence
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify production and fixture action parity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          w=Path(".github/workflows/dotnet-build.yml").read_text()
+          a=Path("actions/dotnet-build/action.yml").read_text()
+          w=w[w.index("      - name: Select SDK"):w.index("      - uses: actions/upload-artifact")]
+          a=a[a.index("    - name: Select SDK"):]
+          a=re.sub(r"^      shell: bash\n", "", a, flags=re.M)
+          a=re.sub(r"^      env:\n        SOLUTION: .*\n", "", a, flags=re.M)
+          assert w.strip()==re.sub(r"^    ", "      ", a, flags=re.M).strip()
+          PY
+      - name: Expected compilation failure
+        id: negative
+        continue-on-error: true
+        uses: ./actions/dotnet-build
+        with:
+          solution: build-failure/Failure.csproj
+      - name: Verify failure evidence
+        env:
+          OUTCOME: ${{ steps.negative.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"build-report"
+          r=json.loads((root/"report.json").read_text())
+          m=json.loads((root/"metrics.json").read_text())
+          assert os.environ["OUTCOME"]=="failure"
+          assert r["runId"]==os.environ["GITHUB_RUN_ID"]
+          assert r["qualityGate"]["passed"] is False and r["category"]=="build"
+          assert r["status"]=="failed"
+          assert m["restore"]=="success" and m["compile"]=="failure"
+          assert m["compilerErrors"]>0 and m["diagnosticCounts"]["error:CS0246"]>0
+          PY
+      - name: Verify consolidation rejects failure
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validation-venv"
+          source "$RUNNER_TEMP/validation-venv/bin/activate"
+          pip install -r reporting/requirements.txt
+          rc=0
+          python3 reporting/consolidate.py --input "$RUNNER_TEMP/build-report" --output "$RUNNER_TEMP/build-consolidated" --expected build || rc=$?
+          test "$rc" -eq 1
+          python3 - <<'PY'
+          import json, os, pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"build-consolidated"
+          r=json.loads((root/"summary.json").read_text())
+          assert r["passed"] is False and r["missing"]==[]
+          assert len(r["reports"])==1 and r["reports"][0]["category"]=="build"
+          assert (root/"index.html").is_file()
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: negative-build-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-report/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,73 @@
+name: .NET build gate
+description: Shared fail-closed build execution and evidence
+inputs:
+  solution:
+    required: true
+    description: Project or solution path
+runs:
+  using: composite
+  steps:
+    - name: Select SDK
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/build-report"
+        date +%s%3N > "$RUNNER_TEMP/build-start"
+        sdk=$(dotnet --list-sdks | awk '$1 ~ /^10[.]/ {print $1}' | sort -V | tail -1)
+        test -n "$sdk"
+        if [ ! -f global.json ]; then printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$sdk" > global.json; fi
+        dotnet --version > "$RUNNER_TEMP/build-sdk"
+        grep -q '^10[.]' "$RUNNER_TEMP/build-sdk"
+    - name: Restore
+      shell: bash
+      env:
+        SOLUTION: ${{ inputs.solution }}
+      id: restore
+      run: dotnet restore "$SOLUTION"
+    - name: Compile
+      shell: bash
+      env:
+        SOLUTION: ${{ inputs.solution }}
+      id: compile
+      run: |
+        set -o pipefail
+        dotnet build "$SOLUTION" -c Release --no-restore --nologo -clp:NoSummary 2>&1 | tee "$RUNNER_TEMP/build-console.log"
+    - name: Generate build evidence
+      shell: bash
+      if: always()
+      env:
+        RESTORE: ${{ steps.restore.outcome }}
+        COMPILE: ${{ steps.compile.outcome }}
+      run: |
+        python3 - <<'PY'
+        import json, os, pathlib, re, time
+        root = pathlib.Path(os.environ["RUNNER_TEMP"])
+        out = root / "build-report"
+        out.mkdir(exist_ok=True)
+        log = root / "build-console.log"
+        diagnostics = set()
+        if log.exists():
+            for line in log.read_text(errors="replace").splitlines():
+                match = re.search(r": (error|warning) ([A-Z][A-Z0-9]{1,15}[0-9]{3,6}):", line)
+                if match:
+                    diagnostics.add((match.group(1), match.group(2), line.strip()))
+        counts = {}
+        for severity, code, _ in diagnostics:
+            key = severity + ":" + code
+            counts[key] = counts.get(key, 0) + 1
+        errors = sum(v for k,v in counts.items() if k.startswith("error:"))
+        warnings = sum(v for k,v in counts.items() if k.startswith("warning:"))
+        outcomes = [os.environ["RESTORE"], os.environ["COMPILE"]]
+        passed = outcomes == ["success", "success"] and errors == 0
+        success = outcomes.count("success")
+        skipped = outcomes.count("skipped")
+        failed = 2-success-skipped
+        start = root / "build-start"
+        sdk = root / "build-sdk"
+        duration = max(0,time.time_ns()//1000000-int(start.read_text())) if start.exists() else 0
+        metrics = {"restore":outcomes[0],"compile":outcomes[1],"compilerErrors":errors,"compilerWarnings":warnings,"diagnosticCounts":counts}
+        (out/"metrics.json").write_text(json.dumps(metrics,indent=2))
+        report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet build","version":sdk.read_text().strip() if sdk.exists() else "unknown"},"category":"build","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":2,"passed":success,"failed":failed,"skipped":skipped,"warnings":warnings},"findings":[],"artifacts":[{"type":"json","path":"metrics.json"}],"qualityGate":{"passed":passed}}
+        (out/"report.json").write_text(json.dumps(report,indent=2))
+        if not passed:
+            raise SystemExit("Build gate failed")
+        PY
