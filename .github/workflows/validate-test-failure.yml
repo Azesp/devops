@@ -50,3 +50,30 @@ jobs:
           assert report["qualityGate"]["passed"] is False
           assert report["summary"] == {"total":1,"passed":0,"failed":1,"skipped":0,"warnings":0}
           PY
+  consolidate-failure:
+    needs: verify
+    if: always() && needs.verify.result == 'success'
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: test
+      artifact-pattern: quality-report-test-expected-failure
+  verify-consolidation:
+    if: always()
+    needs: [verify, consolidate-failure]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.verify.result }}" = success && test "${{ needs.consolidate-failure.result }}" = failure
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("consolidated/summary.json").read_text())
+          assert result["passed"] is False
+          assert result["missing"] == []
+          assert result["reports"][0]["qualityGate"]["passed"] is False
+          assert Path("consolidated/index.html").is_file()
+          PY
