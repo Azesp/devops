@@ -1,0 +1,29 @@
+name: Validate consolidated reporting
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/report-env"
+          "$RUNNER_TEMP/report-env/bin/pip" install -r reporting/requirements.txt
+          "$RUNNER_TEMP/report-env/bin/python" -m unittest discover -s reporting -p test_consolidate.py
+      - run: |
+          mkdir -p incoming/dbdeploy incoming/api-tester
+          cp reporting/examples/dbdeploy.json incoming/dbdeploy/report.json
+          cp reporting/examples/api-tester.json incoming/api-tester/report.json
+          "$RUNNER_TEMP/report-env/bin/python" reporting/consolidate.py --input incoming --output consolidated --expected database api
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: consolidated-validation
+          path: consolidated/
+          retention-days: 14
+          if-no-files-found: error
