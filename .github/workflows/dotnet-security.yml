@@ -26,6 +26,7 @@ jobs:
           dotnet restore "$SOLUTION" -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1900%3BNU1905
           dotnet package list --project "$SOLUTION" --no-restore --vulnerable --include-transitive --format json > "$RUNNER_TEMP/security/nuget.json"
       - name: Enforce severity gate
+        id: gate
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -50,5 +51,27 @@ jobs:
         with:
           name: nuget-security-${{ github.run_attempt }}
           path: ${{ runner.temp }}/security/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate standard security gate envelope
+        if: always()
+        env:
+          GATE: ${{ steps.gate.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "dependency-security-envelope"
+          output.mkdir(exist_ok=True)
+          passed = os.environ["GATE"] == "success"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"NuGet audit","version":"unknown"},"category":"dependency-security","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          (output / "report.json").write_text(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("Security gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-dependency-security-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-security-envelope/
           if-no-files-found: error
           retention-days: 14
