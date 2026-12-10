@@ -50,3 +50,43 @@ jobs:
           assert summary["passed"] == (os.environ["SCAN_RESULT"] == "success")
           assert summary["passed"] == (summary["severity"]["HIGH"] + summary["severity"]["CRITICAL"] == 0)
           PY
+  consolidate-adapter:
+    needs: scan
+    if: always()
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: container-security
+      artifact-pattern: quality-report-container-security-*
+  verify-adapter:
+    needs: [scan, consolidate-adapter]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      GATE: ${{ needs.scan.result }}
+      CONSOLIDATION: ${{ needs.consolidate-adapter.result }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: quality-report-container-security-${{ github.run_attempt }}
+          path: envelope
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          report = json.loads(Path("envelope/report.json").read_text())
+          metrics = json.loads(Path("envelope/metrics.json").read_text())
+          consolidated = json.loads(Path("consolidated/summary.json").read_text())
+          assert report["category"] == "container-security"
+          assert report["durationMs"] > 0
+          assert report["tool"]["version"] != "unknown"
+          assert metrics["severity"]
+          assert all(isinstance(v, int) and v >= 0 for v in metrics["severity"].values())
+          assert consolidated["missing"] == []
+          assert consolidated["passed"] == report["qualityGate"]["passed"]
+          assert consolidated["passed"] == (os.environ["GATE"] == "success")
+          assert consolidated["passed"] == (os.environ["CONSOLIDATION"] == "success")
+          PY
