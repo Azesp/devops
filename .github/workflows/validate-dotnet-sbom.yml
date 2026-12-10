@@ -45,3 +45,28 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/spdx-validator"
           "$RUNNER_TEMP/spdx-validator/bin/pip" install spdx-tools==0.8.3
           "$RUNNER_TEMP/spdx-validator/bin/pyspdxtools" -i sbom/bom.spdx.json
+  consolidate-sbom:
+    needs: generate
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: sbom
+      artifact-pattern: quality-report-sbom-*
+  verify-envelope:
+    needs: consolidate-sbom
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json, pathlib
+          result = json.loads(pathlib.Path("consolidated/summary.json").read_text())
+          assert result["passed"] is True and result["missing"] == []
+          report = result["reports"][0]
+          assert report["category"] == "sbom"
+          assert report["durationMs"] > 0
+          assert report["summary"] == {"total":3,"passed":3,"failed":0,"skipped":0,"warnings":0}
+          assert {a["path"] for a in report["artifacts"]} == {"bom.json","bom.spdx.json","license-compliance.json"}
+          PY
