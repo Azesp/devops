@@ -1,4 +1,5 @@
 name: Reusable .NET dependency security
+# Revalidate adapter on public hosted runners.
 on:
   workflow_call:
     inputs:
@@ -14,18 +15,21 @@ jobs:
     env:
       SOLUTION: ${{ inputs.solution }}
     steps:
+      - run: date +%s%3N > "$RUNNER_TEMP/security-start"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
+      - run: dotnet --version > "$RUNNER_TEMP/scanner-version"
       - name: Restore and collect vulnerabilities
         run: |
           mkdir -p "$RUNNER_TEMP/security"
           dotnet restore "$SOLUTION" -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1900%3BNU1905
           dotnet package list --project "$SOLUTION" --no-restore --vulnerable --include-transitive --format json > "$RUNNER_TEMP/security/nuget.json"
       - name: Enforce severity gate
+        id: gate
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -50,5 +54,64 @@ jobs:
         with:
           name: nuget-security-${{ github.run_attempt }}
           path: ${{ runner.temp }}/security/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate standard security gate envelope
+        if: always()
+        env:
+          GATE: ${{ steps.gate.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, time, shutil
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "dependency-security-envelope"
+          output.mkdir(exist_ok=True)
+          passed = os.environ["GATE"] == "success"
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          start = root / "security-start"
+          duration = max(0, time.time_ns() // 1000000 - int(start.read_text())) if start.exists() else 0
+          artifacts = []
+          native = root / "security/nuget.json"
+          if native.is_file():
+              try:
+                  data = json.loads(native.read_text())
+              except (OSError, ValueError):
+                  data = {}
+                  passed = False
+              if not isinstance(data, dict):
+                  passed = False
+              shutil.copyfile(native, output / native.name)
+              artifacts.append({"type":"json","path":native.name})
+          else:
+              passed = False
+          counts = {}
+          try:
+              data = json.loads(native.read_text())
+              counts = dict(low=0, moderate=0, high=0, critical=0)
+              for project in data.get("projects", []):
+                  for framework in project.get("frameworks", []):
+                      for key in ("topLevelPackages", "transitivePackages"):
+                          for package in framework.get(key, []):
+                              for finding in package.get("vulnerabilities", []):
+                                  severity = finding["severity"].lower()
+                                  counts[severity] = counts.get(severity, 0) + 1
+              if not all(isinstance(v, int) and v >= 0 for v in counts.values()):
+                  raise ValueError("Invalid severity counts")
+          except (OSError, ValueError, KeyError, TypeError, AttributeError):
+              counts = {}
+              passed = False
+          (output / "metrics.json").write_text(json.dumps({"severity":counts}))
+          artifacts.append({"type":"json","path":"metrics.json"})
+          version_file = root / "scanner-version"
+          version = version_file.read_text().strip().splitlines()[0][:100] if version_file.exists() and version_file.read_text().strip() else "unknown"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"NuGet audit","version":version},"category":"dependency-security","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
+          (output / "report.json").write_text(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("Security gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-dependency-security-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-security-envelope/
           if-no-files-found: error
           retention-days: 14
