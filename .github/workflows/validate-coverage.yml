@@ -61,6 +61,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: quality-report-coverage-${{ github.run_attempt }}
+          path: envelope
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           name: consolidated-quality-${{ github.run_attempt }}
           path: consolidated
       - run: |
@@ -72,4 +76,12 @@ jobs:
           assert result["missing"] == []
           assert result["reports"][0]["category"] == "coverage"
           assert result["reports"][0]["qualityGate"]["passed"] is True
+          report = json.loads(Path("envelope/report.json").read_text())
+          assert report["durationMs"] > 0
+          metrics = json.loads(Path("envelope/metrics.json").read_text())["reports"]
+          assert metrics and any(m["linesCovered"] > 0 for m in metrics)
+          for m in metrics:
+              assert 0 <= m["linesCovered"] <= m["linesValid"]
+              assert abs(m["lineRate"] - m["linesCovered"]/m["linesValid"]) < 1e-9
+              assert (Path("envelope") / m["report"]).is_file()
           PY
