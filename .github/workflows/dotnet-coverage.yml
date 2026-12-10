@@ -68,12 +68,27 @@ jobs:
           TEST_OUTCOME: ${{ steps.tests.outcome }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib
+          import json, os, pathlib, shutil, xml.etree.ElementTree as ET
           root = pathlib.Path(os.environ["RUNNER_TEMP"])
           output = root / "coverage-envelope"
           output.mkdir(exist_ok=True)
           passed = os.environ["COVERAGE_OUTCOME"] == "success" and os.environ["TEST_OUTCOME"] == "success"
           report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet","version":"unknown"},"category":"coverage","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          metrics = []
+          for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
+              try:
+                  xml = ET.parse(source).getroot()
+                  valid, covered = int(xml.attrib["lines-valid"]), int(xml.attrib["lines-covered"])
+                  if valid <= 0 or not 0 <= covered <= valid:
+                      continue
+              except (ET.ParseError, KeyError, ValueError):
+                  continue
+              name = f"coverage-{index}.xml"
+              shutil.copyfile(source, output / name)
+              report["artifacts"].append({"type":"cobertura","path":name})
+              metrics.append({"report":name,"linesValid":valid,"linesCovered":covered,"lineRate":covered/valid})
+          (output / "metrics.json").write_text(json.dumps({"reports":metrics}, indent=2))
+          report["artifacts"].append({"type":"json","path":"metrics.json"})
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Coverage gate failed")
