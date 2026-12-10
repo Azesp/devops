@@ -78,6 +78,7 @@ jobs:
           assert result["reports"][0]["qualityGate"]["passed"] is True
           report = json.loads(Path("envelope/report.json").read_text())
           assert report["durationMs"] > 0
+          assert report["tool"]["version"] != "unknown"
           metrics = json.loads(Path("envelope/metrics.json").read_text())["reports"]
           assert metrics and any(m["linesCovered"] > 0 for m in metrics)
           for m in metrics:
