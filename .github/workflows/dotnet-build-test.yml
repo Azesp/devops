@@ -43,18 +43,29 @@ jobs:
       - name: Build
         run: dotnet build "$SOLUTION" --configuration Release --no-restore
       - name: Test
+        id: tests
         run: dotnet test "$SOLUTION" --configuration Release --no-build --no-restore --logger trx --results-directory "$RUNNER_TEMP/test-results"
       - name: Summarize test results
         if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
         run: |
           python3 - <<'PY'
           import os, pathlib, html, json, xml.etree.ElementTree as ET
           reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results").rglob("*.trx"))
           if not reports:
               raise SystemExit("Test reports missing")
+          from datetime import datetime
+          duration_ms = 0
           totals = dict(total=0, passed=0, failed=0, notExecuted=0)
           for report in reports:
-              counters = ET.parse(report).getroot().find(".//{*}Counters")
+              root = ET.parse(report).getroot()
+              times = root.find(".//{*}Times")
+              if times is not None and "start" in times.attrib and "finish" in times.attrib:
+                  start = datetime.fromisoformat(times.attrib["start"].replace("Z", "+00:00"))
+                  finish = datetime.fromisoformat(times.attrib["finish"].replace("Z", "+00:00"))
+                  duration_ms += max(0, round((finish - start).total_seconds() * 1000))
+              counters = root.find(".//{*}Counters")
               if counters is None:
                   raise SystemExit("Missing TRX counters")
               for key in ("total", "passed", "failed"):
@@ -64,6 +75,18 @@ jobs:
           (folder / "summary.json").write_text(json.dumps(totals, indent=2))
           rows = "".join(f"<tr><th>{html.escape(key)}</th><td>{value}</td></tr>" for key, value in totals.items())
           (folder / "index.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8"><title>Azesp test report</title><h1>Test results</h1><table>' + rows + '</table></html>', encoding="utf-8")
+          consistent = totals["total"] == totals["passed"] + totals["failed"] + totals["notExecuted"]
+          passed = consistent and totals["total"] > 0 and totals["failed"] == 0 and os.environ["TEST_OUTCOME"] == "success"
+          counts = {"total": totals["total"], "passed": totals["passed"], "failed": totals["failed"], "skipped": totals["notExecuted"], "warnings": 0}
+          if not consistent:
+              counts = {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "warnings": 0}
+          envelope = {"schemaVersion": "1.0", "runId": os.environ["GITHUB_RUN_ID"], "tool": {"name": "dotnet test", "version": "10"}, "category": "test", "status": "passed" if passed else "failed", "durationMs": duration_ms, "summary": counts, "findings": [], "artifacts": [{"type": "html", "path": "index.html"}], "qualityGate": {"passed": passed}}
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-envelope"
+          output.mkdir(exist_ok=True)
+          (output / "report.json").write_text(json.dumps(envelope, indent=2))
+          (output / "index.html").write_bytes((folder / "index.html").read_bytes())
+          if not passed:
+              raise SystemExit("Test quality gate failed")
           if totals["total"] <= 0:
               raise SystemExit("No tests discovered")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -74,5 +97,12 @@ jobs:
         with:
           name: ${{ inputs.artifact-name }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/test-results/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-test-${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/test-envelope/
           if-no-files-found: error
           retention-days: 14

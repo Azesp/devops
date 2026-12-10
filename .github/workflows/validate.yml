@@ -70,3 +70,26 @@ jobs:
           totals = json.loads((root / "summary.json").read_text())
           assert totals == {"total": 4, "passed": 3, "failed": 0, "notExecuted": 1}, totals
           PY
+  consolidate-test:
+    needs: smoke
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: test
+      artifact-pattern: quality-report-test-*
+  verify-envelope:
+    needs: consolidate-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("consolidated/summary.json").read_text())
+          assert result["passed"] is True
+          assert result["missing"] == []
+          assert result["reports"][0]["summary"] == {"total":4,"passed":3,"failed":0,"skipped":1,"warnings":0}
+          PY
