@@ -34,7 +34,15 @@ jobs:
           trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
           mkdir "$RUNNER_TEMP/coverage"
           dotnet build "$PROJECT" -c Release
-          dotnet test --project "$PROJECT" -c Release --no-build --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
+          find "$(dirname "$PROJECT")/bin/Release" -type f \( -name "*.pdb" -o -name "*.dll" \) -printf "%f\n" | sort
+          mkdir "$RUNNER_TEMP/coverage-diagnostics"
+          dotnet test --project "$PROJECT" -c Release --no-build --diagnostic --diagnostic-verbosity Trace --diagnostic-output-directory "$RUNNER_TEMP/coverage-diagnostics" --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: coverage-diagnostics-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage-diagnostics/
+          retention-days: 14
       - name: Verify and summarize coverage
         id: summary
         if: always()
