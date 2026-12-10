@@ -33,3 +33,6 @@ jobs:
           assert m["compilerErrors"]==0 and m["compile"]=="success"
           assert r["tool"]["version"].startswith("10.")
           PY
+
+  negative:
+    uses: ./.github/workflows/validate-build-failure.yml
