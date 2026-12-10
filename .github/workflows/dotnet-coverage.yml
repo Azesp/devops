@@ -32,7 +32,7 @@ jobs:
         run: |
           start=$(date +%s%3N)
           trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
-          dotnet test --project "$PROJECT" -c Release --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory "$RUNNER_TEMP/coverage"
+          dotnet test --project "$PROJECT" -c Release --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
       - name: Verify and summarize coverage
         id: summary
         if: always()
@@ -83,10 +83,10 @@ jobs:
           assets = project.parent / "obj/project.assets.json"
           if assets.is_file():
               for package in json.loads(assets.read_text()).get("libraries", {}):
-                  if package.lower().startswith("microsoft.testing.extensions.codecoverage/"):
+                  if package.lower().startswith("coverlet.mtp/"):
                       versions.add(package.split("/", 1)[1])
           version = ",".join(sorted(versions)) or "unknown"
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Microsoft Code Coverage","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet MTP","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
           metrics = []
           for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
               try:
