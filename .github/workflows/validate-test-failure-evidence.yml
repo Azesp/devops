@@ -1,0 +1,21 @@
+name: Verify negative test evidence
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/48450953676/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | @tsv' > jobs.tsv
+          grep -Fx $'expected-failure / build-test\tfailure' jobs.tsv
+          grep -Fx $'verify\tsuccess' jobs.tsv
+          grep -Fx $'consolidate-failure / consolidate\tfailure' jobs.tsv
+          grep -Fx $'verify-consolidation\tsuccess' jobs.tsv
