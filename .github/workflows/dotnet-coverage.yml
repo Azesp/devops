@@ -32,30 +32,15 @@ jobs:
         run: |
           start=$(date +%s%3N)
           trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
-          mkdir -p "$RUNNER_TEMP/coverage"
+          mkdir "$RUNNER_TEMP/coverage"
           dotnet test --project "$PROJECT" -c Release --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
-      - name: Locate native coverage output
-        if: always()
-        run: |
-          find "$GITHUB_WORKSPACE" "$RUNNER_TEMP/coverage" -type f -iname "*cobertura*.xml" -print
-          python3 - <<'PY'
-          import os, pathlib, shutil
-          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
-          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage"
-          output.mkdir(exist_ok=True)
-          sources = sorted(p for p in workspace.rglob("*cobertura*.xml") if p.is_file() and not p.is_symlink() and "bin" in p.relative_to(workspace).parts)
-          for index, source in enumerate(sources):
-              target = output / f"native-{index}"
-              target.mkdir(exist_ok=True)
-              shutil.copyfile(source, target / "coverage.cobertura.xml")
-          PY
       - name: Verify and summarize coverage
         id: summary
         if: always()
         run: |
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
-          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage").rglob("coverage.cobertura.xml"))
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage").rglob("coverage.cobertura*.xml"))
           if not reports:
               raise SystemExit("Coverage report missing")
           rows = []
@@ -77,7 +62,7 @@ jobs:
         if: always()
         with:
           name: dotnet-coverage-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/coverage/**/coverage.cobertura.xml
+          path: ${{ runner.temp }}/coverage/**/coverage.cobertura*.xml
           if-no-files-found: error
           retention-days: 14
       - name: Generate standard coverage envelope
@@ -104,7 +89,7 @@ jobs:
           version = ",".join(sorted(versions)) or "unknown"
           report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet MTP","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
           metrics = []
-          for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
+          for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura*.xml"))):
               try:
                   xml = ET.parse(source).getroot()
                   valid, covered = int(xml.attrib["lines-valid"]), int(xml.attrib["lines-covered"])
