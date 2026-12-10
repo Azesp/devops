@@ -32,7 +32,7 @@ jobs:
           AZESP_TEST_FAILURE: '1'
         run: |
           set -euo pipefail
-          if dotnet test test-report-smoke/TestReportSmoke.csproj --logger trx --results-directory "$RUNNER_TEMP/negative"; then
+          if dotnet test --project test-report-smoke/TestReportSmoke.csproj --report-trx --results-directory "$RUNNER_TEMP/negative"; then
             echo "Expected test failure"
             exit 1
           fi
