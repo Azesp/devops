@@ -52,5 +52,8 @@ jobs:
           assert result["passed"] is True
           assert result["missing"] == []
           assert result["reports"][0]["category"] == "code-quality"
+          assert result["reports"][0]["durationMs"] > 0
+          assert result["reports"][0]["tool"]["version"].startswith("10.")
+          assert {"sarif", "json"} <= {a["type"] for a in result["reports"][0]["artifacts"]}
           assert result["reports"][0]["summary"] == {"total":2,"passed":2,"failed":0,"skipped":0,"warnings":0}
           PY
