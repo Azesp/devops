@@ -1,0 +1,35 @@
+name: Validate build report
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/dotnet-build.yml
+    with:
+      solution: smoke/Smoke.csproj
+  consolidate:
+    if: always()
+    needs: build
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: build
+  verify:
+    needs: consolidate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: quality-report-build-${{ github.run_attempt }}
+      - run: |
+          python3 - <<'PY'
+          import json
+          r=json.load(open("report.json"))
+          m=json.load(open("metrics.json"))
+          assert r["qualityGate"]["passed"] and r["category"]=="build"
+          assert m["compilerErrors"]==0 and m["compile"]=="success"
+          assert r["tool"]["version"].startswith("10.")
+          PY
