@@ -78,7 +78,15 @@ jobs:
           passed = os.environ["COVERAGE_OUTCOME"] == "success" and os.environ["TEST_OUTCOME"] == "success"
           duration = root / "coverage-duration-ms"
           duration_ms = max(0, int(duration.read_text())) if duration.exists() else 0
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet","version":"unknown"},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          project = pathlib.Path(os.environ["PROJECT"])
+          versions = set()
+          assets = project.parent / "obj/project.assets.json"
+          if assets.is_file():
+              for package in json.loads(assets.read_text()).get("libraries", {}):
+                  if package.lower().startswith("coverlet.collector/"):
+                      versions.add(package.split("/", 1)[1])
+          version = ",".join(sorted(versions)) or "unknown"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
           metrics = []
           for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
               try:
