@@ -1,6 +1,8 @@
 name: Validate expected coverage failure
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/coverage-report-adapter]
 permissions:
   contents: read
 jobs:
