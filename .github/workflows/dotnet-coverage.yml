@@ -33,7 +33,8 @@ jobs:
           start=$(date +%s%3N)
           trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
           mkdir "$RUNNER_TEMP/coverage"
-          dotnet test --project "$PROJECT" -c Release --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
+          dotnet build "$PROJECT" -c Release
+          dotnet test --project "$PROJECT" -c Release --no-build --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
       - name: Verify and summarize coverage
         id: summary
         if: always()
