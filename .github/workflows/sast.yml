@@ -34,6 +34,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sast"
           docker pull "$IMAGE"
+          docker run --rm --network none "$IMAGE" semgrep --version > "$RUNNER_TEMP/scanner-version" || true
           docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --config "/src/$RULES" --metrics off --disable-version-check --sarif --output /reports/semgrep.sarif .
       - name: Enforce security severity gate
         id: gate
@@ -105,7 +106,9 @@ jobs:
               passed = False
           (output / "metrics.json").write_text(json.dumps({"severity":counts}))
           artifacts.append({"type":"json","path":"metrics.json"})
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Semgrep","version":"unknown"},"category":"sast","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
+          version_file = root / "scanner-version"
+          version = version_file.read_text().strip().splitlines()[0][:100] if version_file.exists() and version_file.read_text().strip() else "unknown"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Semgrep","version":version},"category":"sast","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Security gate failed")
