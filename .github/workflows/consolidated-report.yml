@@ -8,12 +8,6 @@ on:
       expected-categories:
         type: string
         required: true
-      contract-ref:
-        type: string
-        required: true
-    secrets:
-      contract-read-token:
-        required: false
 permissions:
   contents: read
 jobs:
@@ -21,16 +15,252 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Validate contract revision
-        env:
-          REF: ${{ inputs.contract-ref }}
-        run: '[[ "$REF" =~ ^[0-9a-f]{40}$ ]]'
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: Azesp/devops
-          ref: ${{ inputs.contract-ref }}
-          token: ${{ secrets.contract-read-token || github.token }}
-          persist-credentials: false
+      - name: Materialize embedded reporting contract
+        run: |
+          mkdir -p reporting/schemas
+          cat > reporting/consolidate.py <<'AZESP_PAYLOAD'
+          import argparse
+          import html
+          import json
+          from pathlib import Path
+          from validate_report import validate
+          
+          def aggregate(root, expected):
+              reports = {}
+              for path in sorted(root.rglob("report.json")):
+                  report = validate(path)
+                  category = report["category"]
+                  if category in reports:
+                      raise ValueError("Duplicate report category: " + category)
+                  reports[category] = report
+              missing = sorted(set(expected) - reports.keys())
+              passed = bool(expected) and not missing and all(r["qualityGate"]["passed"] for r in reports.values())
+              return {"schemaVersion": "1.0", "passed": passed, "missing": missing, "reports": list(reports.values())}
+          
+          def render(result):
+              rows = "".join("<tr><td>" + html.escape(r["category"]) + "</td><td>" + html.escape(r["status"]) + "</td><td>" + str(r["qualityGate"]["passed"]) + "</td></tr>" for r in result["reports"])
+              return '<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineering quality report</title><h1>Engineering quality report</h1><p>Gate: ' + ("PASS" if result["passed"] else "FAIL") + "</p><p>Missing: " + html.escape(", ".join(result["missing"])) + "</p><table><thead><tr><th>Category</th><th>Status</th><th>Gate passed</th></tr></thead><tbody>" + rows + "</tbody></table></html>"
+          
+          if __name__ == "__main__":
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--input", type=Path, required=True)
+              parser.add_argument("--output", type=Path, required=True)
+              parser.add_argument("--expected", nargs="+", required=True)
+              args = parser.parse_args()
+              result = aggregate(args.input, args.expected)
+              args.output.mkdir(parents=True, exist_ok=True)
+              (args.output / "summary.json").write_text(json.dumps(result, indent=2))
+              (args.output / "index.html").write_text(render(result))
+              raise SystemExit(0 if result["passed"] else 1)
+          AZESP_PAYLOAD
+          cat > reporting/validate_report.py <<'AZESP_PAYLOAD'
+          import json
+          import sys
+          from pathlib import Path
+          from jsonschema import Draft202012Validator
+          
+          def validate(path):
+              path = Path(path)
+              if path.stat().st_size > 2_000_000:
+                  raise ValueError("Report exceeds size limit")
+              report = json.loads(path.read_text(encoding="utf-8"))
+              schema = json.loads((Path(__file__).parent / "schemas/report-v1.schema.json").read_text())
+              Draft202012Validator(schema).validate(report)
+              s = report["summary"]
+              if s["total"] != s["passed"] + s["failed"] + s["skipped"]:
+                  raise ValueError("Inconsistent test counts")
+              if report["qualityGate"]["passed"] and (report["status"] != "passed" or s["failed"]):
+                  raise ValueError("Inconsistent quality gate")
+              root = path.resolve().parent
+              for artifact in report["artifacts"]:
+                  target = (root / artifact["path"]).resolve()
+                  if not target.is_relative_to(root) or not target.is_file():
+                      raise ValueError("Invalid or missing artifact")
+              return report
+          
+          if __name__ == "__main__":
+              try:
+                  validate(sys.argv[1])
+              except Exception:
+                  sys.exit("Report validation failed")
+              print("Report validation passed")
+          AZESP_PAYLOAD
+          cat > reporting/schemas/report-v1.schema.json <<'AZESP_PAYLOAD'
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Azesp engineering report v1",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "tool",
+              "runId",
+              "category",
+              "status",
+              "durationMs",
+              "summary",
+              "findings",
+              "artifacts",
+              "qualityGate"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "const": "1.0"
+              },
+              "tool": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "category": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              },
+              "status": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped",
+                  "error"
+                ]
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "summary": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "total",
+                  "passed",
+                  "failed",
+                  "warnings",
+                  "skipped"
+                ],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "passed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "warnings": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "skipped": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "findings": {
+                "type": "array",
+                "maxItems": 10000,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "severity",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "severity": {
+                      "enum": [
+                        "info",
+                        "low",
+                        "medium",
+                        "high",
+                        "critical"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 2000
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "type",
+                    "path"
+                  ],
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "json",
+                        "html",
+                        "trx",
+                        "junit",
+                        "sarif",
+                        "cobertura",
+                        "other"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$"
+                    }
+                  }
+                }
+              },
+              "qualityGate": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "passed"
+                ],
+                "properties": {
+                  "passed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+          AZESP_PAYLOAD
+          cat > reporting/requirements.txt <<'AZESP_PAYLOAD'
+          jsonschema==4.25.1
+          AZESP_PAYLOAD
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: ${{ inputs.artifact-pattern }}
