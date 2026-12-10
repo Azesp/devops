@@ -1,0 +1,65 @@
+name: Reusable container security
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+      scanner-image:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      image:
+        required: true
+        type: string
+      scanner-image:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TARGET: ${{ inputs.image }}
+      SCANNER: ${{ inputs.scanner-image }}
+    steps:
+      - name: Validate immutable image references
+        run: |
+          [[ "$SCANNER" =~ ^(docker.io/)?aquasec/trivy@sha256:[a-f0-9]{64}$ ]]
+          [[ "$TARGET" =~ ^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$ ]]
+      - name: Scan image
+        run: |
+          mkdir -p "$RUNNER_TEMP/container-security"
+          docker pull "$SCANNER"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --image-src remote --scanners vuln --format json --output /reports/trivy.json --exit-code 0 "$TARGET"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" convert --format sarif --output /reports/trivy.sarif /reports/trivy.json
+      - name: Enforce vulnerability gate and publish summary
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "container-security"
+          report = json.loads((root / "trivy.json").read_text())
+          if report.get("SchemaVersion") != 2 or not report.get("ArtifactName"):
+              raise SystemExit("Invalid Trivy report")
+          counts = {s: 0 for s in ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL")}
+          for result in report.get("Results", []):
+              for finding in result.get("Vulnerabilities") or []:
+                  severity = finding.get("Severity", "UNKNOWN")
+                  counts[severity if severity in counts else "UNKNOWN"] += 1
+          passed = not (counts["HIGH"] or counts["CRITICAL"])
+          (root / "summary.json").write_text(json.dumps({"passed": passed, "severity": counts}, indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## Container vulnerability scan\n\n" + "\n".join(f"- {s}: {n}" for s, n in counts.items()) + "\n")
+          raise SystemExit(0 if passed else 1)
+          PY
+      - name: Publish scan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: container-security-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/container-security/
+          retention-days: 14
+          if-no-files-found: error
