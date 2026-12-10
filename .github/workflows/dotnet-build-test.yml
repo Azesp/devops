@@ -55,9 +55,17 @@ jobs:
           reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results").rglob("*.trx"))
           if not reports:
               raise SystemExit("Test reports missing")
+          from datetime import datetime
+          duration_ms = 0
           totals = dict(total=0, passed=0, failed=0, notExecuted=0)
           for report in reports:
-              counters = ET.parse(report).getroot().find(".//{*}Counters")
+              root = ET.parse(report).getroot()
+              times = root.find(".//{*}Times")
+              if times is not None and "start" in times.attrib and "finish" in times.attrib:
+                  start = datetime.fromisoformat(times.attrib["start"].replace("Z", "+00:00"))
+                  finish = datetime.fromisoformat(times.attrib["finish"].replace("Z", "+00:00"))
+                  duration_ms += max(0, round((finish - start).total_seconds() * 1000))
+              counters = root.find(".//{*}Counters")
               if counters is None:
                   raise SystemExit("Missing TRX counters")
               for key in ("total", "passed", "failed"):
@@ -72,7 +80,7 @@ jobs:
           counts = {"total": totals["total"], "passed": totals["passed"], "failed": totals["failed"], "skipped": totals["notExecuted"], "warnings": 0}
           if not consistent:
               counts = {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "warnings": 0}
-          envelope = {"schemaVersion": "1.0", "runId": os.environ["GITHUB_RUN_ID"], "tool": {"name": "dotnet test", "version": "10"}, "category": "test", "status": "passed" if passed else "failed", "durationMs": 0, "summary": counts, "findings": [], "artifacts": [{"type": "html", "path": "index.html"}], "qualityGate": {"passed": passed}}
+          envelope = {"schemaVersion": "1.0", "runId": os.environ["GITHUB_RUN_ID"], "tool": {"name": "dotnet test", "version": "10"}, "category": "test", "status": "passed" if passed else "failed", "durationMs": duration_ms, "summary": counts, "findings": [], "artifacts": [{"type": "html", "path": "index.html"}], "qualityGate": {"passed": passed}}
           output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-envelope"
           output.mkdir(exist_ok=True)
           (output / "report.json").write_text(json.dumps(envelope, indent=2))
