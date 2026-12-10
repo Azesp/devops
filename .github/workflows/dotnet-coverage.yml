@@ -29,7 +29,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - id: tests
-        run: dotnet test "$PROJECT" -c Release --collect "XPlat Code Coverage" --results-directory "$RUNNER_TEMP/coverage"
+        run: |
+          start=$(date +%s%3N)
+          trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
+          dotnet test "$PROJECT" -c Release --collect "XPlat Code Coverage" --results-directory "$RUNNER_TEMP/coverage"
       - name: Verify and summarize coverage
         id: summary
         if: always()
@@ -73,7 +76,9 @@ jobs:
           output = root / "coverage-envelope"
           output.mkdir(exist_ok=True)
           passed = os.environ["COVERAGE_OUTCOME"] == "success" and os.environ["TEST_OUTCOME"] == "success"
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet","version":"unknown"},"category":"coverage","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          duration = root / "coverage-duration-ms"
+          duration_ms = max(0, int(duration.read_text())) if duration.exists() else 0
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet","version":"unknown"},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
           metrics = []
           for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
               try:
