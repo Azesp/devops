@@ -1,4 +1,5 @@
 name: Reusable container security
+# Revalidate adapter on public hosted runners.
 on:
   workflow_call:
     inputs:
