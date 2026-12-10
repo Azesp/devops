@@ -32,7 +32,23 @@ jobs:
         run: |
           start=$(date +%s%3N)
           trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
+          mkdir -p "$RUNNER_TEMP/coverage"
           dotnet test --project "$PROJECT" -c Release --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
+      - name: Locate native coverage output
+        if: always()
+        run: |
+          find "$GITHUB_WORKSPACE" "$RUNNER_TEMP/coverage" -type f -iname "*cobertura*.xml" -print
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage"
+          output.mkdir(exist_ok=True)
+          sources = sorted(p for p in workspace.rglob("*cobertura*.xml") if p.is_file() and not p.is_symlink() and "bin" in p.relative_to(workspace).parts)
+          for index, source in enumerate(sources):
+              target = output / f"native-{index}"
+              target.mkdir(exist_ok=True)
+              shutil.copyfile(source, target / "coverage.cobertura.xml")
+          PY
       - name: Verify and summarize coverage
         id: summary
         if: always()
