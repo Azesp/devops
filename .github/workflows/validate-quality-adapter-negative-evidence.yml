@@ -1,0 +1,19 @@
+name: Verify negative quality adapter evidence
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh api "repos/$REPO/actions/runs/48495408897/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | @tsv' > jobs.tsv
+          grep -Fx $'quality / quality\tfailure' jobs.tsv
+          grep -Fx $'consolidate / consolidate\tfailure' jobs.tsv
+          grep -Fx $'verify\tsuccess' jobs.tsv

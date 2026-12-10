@@ -1,0 +1,40 @@
+name: Validate expected code quality adapter failure
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    uses: ./.github/workflows/dotnet-quality.yml
+    with:
+      solution: nonexistent-quality-fixture.csproj
+  consolidate:
+    needs: quality
+    if: always()
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: code-quality
+      artifact-pattern: quality-report-code-quality-*
+  verify:
+    needs: [quality, consolidate]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      QUALITY: ${{ needs.quality.result }}
+      CONSOLIDATE: ${{ needs.consolidate.result }}
+    steps:
+      - run: test "$QUALITY" = failure && test "$CONSOLIDATE" = failure
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("consolidated/summary.json").read_text())
+          assert report["passed"] is False
+          assert report["missing"] == []
+          assert report["reports"][0]["category"] == "code-quality"
+          assert report["reports"][0]["qualityGate"]["passed"] is False
+          PY
