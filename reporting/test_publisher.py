@@ -13,12 +13,14 @@ SOURCE = pathlib.Path(".github/workflows/publish-quality-comment.yml").read_text
 CODE = textwrap.dedent(SOURCE.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
 
 class PublisherTests(unittest.TestCase):
-    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False):
+    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False):
         repo = "Azesp/example"
         run = dict(id=123, name="Quality", status="completed", conclusion="success", run_attempt=1, head_sha="a"*40, pull_requests=[{"number": 7}], path=".github/workflows/quality.yml")
         pr = dict(state="open", head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
         report = dict(category="test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
-        summary = dict(schemaVersion="1.0", passed=True, missing=[], reports=[report])
+        if failed:
+            report.update(status="failed", qualityGate={"passed":False})
+        summary = dict(schemaVersion="1.0", passed=not failed, missing=[], reports=[report,report] if duplicate else [report])
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as z:
             z.writestr("summary.json", json.dumps(summary))
@@ -31,20 +33,20 @@ class PublisherTests(unittest.TestCase):
             if path.endswith("/pulls/7"):
                 return json.dumps(pr)
             if path.endswith("/runs/123"):
-                return json.dumps(dict(run, run_attempt=2 if stale else 1))
+                return json.dumps(dict(run, run_attempt=2 if stale else 1, path="unexpected.yml" if wrong_path else run["path"]))
             if "/artifacts?" in path:
                 return json.dumps([{"artifacts":[] if missing else [{"name":"consolidated-quality-1","expired":False,"size_in_bytes":len(archive.getvalue()),"id":5}]}])
             if path.endswith("/zip"):
                 return archive.getvalue()
             if "/comments?" in path:
-                return json.dumps([[{"id":9,"user":{"login":"github-actions[bot]"},"body":"<!-- azesp-quality-report:v1 -->"}]] if existing else [[]])
+                return json.dumps([[{"id":9,"user":{"login":"github-actions[bot]"},"body":"<!-- azesp-quality-report:v1 -->" + (" /actions/runs/124" if newer else "")}]] if existing else [[]])
             raise AssertionError(path)
         with tempfile.TemporaryDirectory() as d:
             event = pathlib.Path(d)/"event.json"
             event.write_text(json.dumps({"workflow_run":run}))
             env = dict(GITHUB_REPOSITORY=repo,GITHUB_EVENT_PATH=str(event),EXPECTED_WORKFLOW="Quality",EXPECTED_PATH=run["path"],EXPECTED_CATEGORIES="test")
             with patch.dict(os.environ,env), patch.object(subprocess,"check_output",side_effect=gh):
-                if stale:
+                if stale or newer or wrong_path:
                     with self.assertRaises(SystemExit):
                         exec(compile(CODE,"publisher","exec"),{})
                 else:
@@ -68,6 +70,18 @@ class PublisherTests(unittest.TestCase):
 
     def test_update(self):
         self.assertIn("PATCH",self.exercise(existing=True)[0])
+
+    def test_duplicate(self):
+        self.assertIn("INVALID OR MISSING",self.exercise(duplicate=True)[0][-1])
+
+    def test_failed_gate(self):
+        self.assertIn("| test | FAIL |",self.exercise(failed=True)[0][-1])
+
+    def test_newer_comment(self):
+        self.assertEqual(self.exercise(existing=True,newer=True),[])
+
+    def test_wrong_workflow_path(self):
+        self.assertEqual(self.exercise(wrong_path=True),[])
 
 if __name__ == "__main__":
     unittest.main()
