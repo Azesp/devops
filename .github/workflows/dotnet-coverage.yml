@@ -1,5 +1,11 @@
 name: Reusable .NET coverage
 on:
+  workflow_dispatch:
+    inputs:
+      project:
+        type: string
+        required: true
+        default: coverage-smoke/CoverageSmoke.csproj
   workflow_call:
     inputs:
       project:
@@ -22,9 +28,14 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet test "$PROJECT" -c Release --collect "XPlat Code Coverage" --results-directory "$RUNNER_TEMP/coverage"
+      - id: tests
+        run: |
+          start=$(date +%s%3N)
+          trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
+          dotnet test "$PROJECT" -c Release --collect "XPlat Code Coverage" --results-directory "$RUNNER_TEMP/coverage"
       - name: Verify and summarize coverage
         id: summary
+        if: always()
         run: |
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
@@ -47,8 +58,58 @@ jobs:
                   output.write("report=" + " | ".join(rows) + "\n")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: dotnet-coverage-${{ github.run_attempt }}
           path: ${{ runner.temp }}/coverage/**/coverage.cobertura.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate standard coverage envelope
+        if: always()
+        env:
+          COVERAGE_OUTCOME: ${{ steps.summary.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, shutil, xml.etree.ElementTree as ET
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          output = root / "coverage-envelope"
+          output.mkdir(exist_ok=True)
+          passed = os.environ["COVERAGE_OUTCOME"] == "success" and os.environ["TEST_OUTCOME"] == "success"
+          duration = root / "coverage-duration-ms"
+          duration_ms = max(0, int(duration.read_text())) if duration.exists() else 0
+          project = pathlib.Path(os.environ["PROJECT"])
+          versions = set()
+          assets = project.parent / "obj/project.assets.json"
+          if assets.is_file():
+              for package in json.loads(assets.read_text()).get("libraries", {}):
+                  if package.lower().startswith("coverlet.collector/"):
+                      versions.add(package.split("/", 1)[1])
+          version = ",".join(sorted(versions)) or "unknown"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          metrics = []
+          for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
+              try:
+                  xml = ET.parse(source).getroot()
+                  valid, covered = int(xml.attrib["lines-valid"]), int(xml.attrib["lines-covered"])
+                  if valid <= 0 or not 0 <= covered <= valid:
+                      continue
+              except (ET.ParseError, KeyError, ValueError):
+                  continue
+              name = f"coverage-{index}.xml"
+              shutil.copyfile(source, output / name)
+              report["artifacts"].append({"type":"cobertura","path":name})
+              metrics.append({"report":name,"linesValid":valid,"linesCovered":covered,"lineRate":covered/valid})
+          (output / "metrics.json").write_text(json.dumps({"reports":metrics}, indent=2))
+          report["artifacts"].append({"type":"json","path":"metrics.json"})
+          (output / "report.json").write_text(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("Coverage gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage-envelope/
           if-no-files-found: error
           retention-days: 14

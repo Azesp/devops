@@ -48,3 +48,41 @@ jobs:
                   assert accepted == expected, name
                   print(name, "passed")
           PY
+
+  consolidate-coverage:
+    needs: coverage
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: coverage
+      artifact-pattern: quality-report-coverage-*
+  verify-envelope:
+    needs: consolidate-coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: quality-report-coverage-${{ github.run_attempt }}
+          path: envelope
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+          path: consolidated
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("consolidated/summary.json").read_text())
+          assert result["passed"] is True
+          assert result["missing"] == []
+          assert result["reports"][0]["category"] == "coverage"
+          assert result["reports"][0]["qualityGate"]["passed"] is True
+          report = json.loads(Path("envelope/report.json").read_text())
+          assert report["durationMs"] > 0
+          assert report["tool"]["version"] != "unknown"
+          metrics = json.loads(Path("envelope/metrics.json").read_text())["reports"]
+          assert metrics and any(m["linesCovered"] > 0 for m in metrics)
+          for m in metrics:
+              assert 0 <= m["linesCovered"] <= m["linesValid"]
+              assert abs(m["lineRate"] - m["linesCovered"]/m["linesValid"]) < 1e-9
+              assert (Path("envelope") / m["report"]).is_file()
+          PY
