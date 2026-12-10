@@ -1,7 +1,6 @@
 name: Validate expected test failure
 on:
   workflow_dispatch:
-  pull_request:
 permissions:
   contents: read
 jobs:
