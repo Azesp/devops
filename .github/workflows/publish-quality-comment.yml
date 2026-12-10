@@ -90,7 +90,7 @@ jobs:
           except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
               rows = ["| Consolidated evidence | INVALID OR MISSING |"]
           status = "PASS" if run["conclusion"] == "success" and valid else "FAIL"
-          body = f"{marker}\n## Engineering quality report\n\n**Workflow status: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nCommit: `{run['head_sha']}`\n"
+          body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
           body += "\n| Category | Gate |\n|---|---|\n" + "\n".join(rows) + "\n"
           comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
           owned = [c for page in comments for c in page if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(marker)]
@@ -102,7 +102,8 @@ jobs:
               raise SystemExit("Source changed before publication")
           if owned:
               previous = re.search(r"/actions/runs/(\d+)", owned[0]["body"])
-              if previous and int(previous.group(1)) > run["id"]:
+              previous_attempt = re.search(r"(?m)^Attempt: (\d+)$", owned[0]["body"])
+              if previous and (int(previous.group(1)) > run["id"] or (int(previous.group(1)) == run["id"] and previous_attempt and int(previous_attempt.group(1)) > run["run_attempt"])):
                   raise SystemExit("Newer report already published")
               api(f"repos/{repo}/issues/comments/{owned[0]['id']}", "-X", "PATCH", "-f", f"body={body}")
           else:
