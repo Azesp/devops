@@ -32,14 +32,24 @@ jobs:
         run: |
           start=$(date +%s%3N)
           trap 'echo "$(( $(date +%s%3N) - start ))" > "$RUNNER_TEMP/coverage-duration-ms"' EXIT
-          dotnet test --project "$PROJECT" -c Release --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory "$RUNNER_TEMP/coverage"
+          mkdir "$RUNNER_TEMP/coverage"
+          dotnet build "$PROJECT" -c Release
+          find "$(dirname "$PROJECT")/bin/Release" -type f \( -name "*.pdb" -o -name "*.dll" \) -printf "%f\n" | sort
+          mkdir "$RUNNER_TEMP/coverage-diagnostics"
+          dotnet test --project "$PROJECT" -c Release --no-build --diagnostic --diagnostic-verbosity Trace --diagnostic-output-directory "$RUNNER_TEMP/coverage-diagnostics" --coverlet --coverlet-output-format cobertura --results-directory "$RUNNER_TEMP/coverage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: coverage-diagnostics-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage-diagnostics/
+          retention-days: 14
       - name: Verify and summarize coverage
         id: summary
         if: always()
         run: |
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
-          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage").rglob("coverage.cobertura.xml"))
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "coverage").rglob("coverage.cobertura*.xml"))
           if not reports:
               raise SystemExit("Coverage report missing")
           rows = []
@@ -61,7 +71,7 @@ jobs:
         if: always()
         with:
           name: dotnet-coverage-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/coverage/**/coverage.cobertura.xml
+          path: ${{ runner.temp }}/coverage/**/coverage.cobertura*.xml
           if-no-files-found: error
           retention-days: 14
       - name: Generate standard coverage envelope
@@ -83,12 +93,12 @@ jobs:
           assets = project.parent / "obj/project.assets.json"
           if assets.is_file():
               for package in json.loads(assets.read_text()).get("libraries", {}):
-                  if package.lower().startswith("microsoft.testing.extensions.codecoverage/"):
+                  if package.lower().startswith("coverlet.mtp/"):
                       versions.add(package.split("/", 1)[1])
           version = ",".join(sorted(versions)) or "unknown"
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Microsoft Code Coverage","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Coverlet MTP","version":version},"category":"coverage","status":"passed" if passed else "failed","durationMs":duration_ms,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
           metrics = []
-          for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura.xml"))):
+          for index, source in enumerate(sorted((root / "coverage").rglob("coverage.cobertura*.xml"))):
               try:
                   xml = ET.parse(source).getroot()
                   valid, covered = int(xml.attrib["lines-valid"]), int(xml.attrib["lines-covered"])
