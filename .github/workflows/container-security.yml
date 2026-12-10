@@ -26,6 +26,7 @@ jobs:
       TARGET: ${{ inputs.image }}
       SCANNER: ${{ inputs.scanner-image }}
     steps:
+      - run: date +%s%3N > "$RUNNER_TEMP/security-start"
       - name: Validate immutable image references
         run: |
           [[ "$SCANNER" =~ ^(docker.io/)?aquasec/trivy@sha256:[a-f0-9]{64}$ ]]
@@ -70,11 +71,24 @@ jobs:
           GATE: ${{ steps.gate.outcome }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib
+          import json, os, pathlib, time, shutil
           output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "container-security-envelope"
           output.mkdir(exist_ok=True)
           passed = os.environ["GATE"] == "success"
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Trivy","version":"unknown"},"category":"container-security","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          start = root / "security-start"
+          duration = max(0, time.time_ns() // 1000000 - int(start.read_text())) if start.exists() else 0
+          artifacts = []
+          native = root / "container-security/summary.json"
+          if native.is_file():
+              data = json.loads(native.read_text())
+              if not isinstance(data, dict):
+                  passed = False
+              shutil.copyfile(native, output / native.name)
+              artifacts.append({"type":"json","path":native.name})
+          else:
+              passed = False
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Trivy","version":"unknown"},"category":"container-security","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Security gate failed")
