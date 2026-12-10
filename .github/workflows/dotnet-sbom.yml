@@ -33,8 +33,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Generate CycloneDX inventory
+        id: inventory
         run: |
           mkdir -p "$RUNNER_TEMP/sbom"
+          date +%s%3N > "$RUNNER_TEMP/sbom-start"
           dotnet restore "$SOLUTION"
           dotnet tool install --tool-path "$RUNNER_TEMP/sbom-tools" CycloneDX --version 5.2.0
           "$RUNNER_TEMP/sbom-tools/dotnet-CycloneDX" "$SOLUTION" -o "$RUNNER_TEMP/sbom" -j
@@ -51,8 +53,10 @@ jobs:
           path: .azesp-contract
           persist-credentials: false
       - name: Export SPDX inventory
+        id: spdx
         run: python3 .azesp-contract/reporting/export_spdx.py "$RUNNER_TEMP/sbom/bom.json" "$RUNNER_TEMP/sbom/bom.spdx.json"
       - name: Enforce dependency license policy
+        id: licenses
         run: |
           python3 .azesp-contract/reporting/check_licenses.py "$RUNNER_TEMP/sbom/bom.json" .azesp-contract/reporting/license-policy.json "$RUNNER_TEMP/sbom/license-compliance.json"
       - name: Publish inventory
@@ -61,5 +65,41 @@ jobs:
         with:
           name: dotnet-sbom-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sbom/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate standard SBOM report
+        if: always()
+        env:
+          INVENTORY: ${{ steps.inventory.outcome }}
+          SPDX: ${{ steps.spdx.outcome }}
+          LICENSES: ${{ steps.licenses.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, shutil, time
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          output = root / "sbom-envelope"
+          output.mkdir(exist_ok=True)
+          checks = [os.environ[k] == "success" for k in ("INVENTORY", "SPDX", "LICENSES")]
+          artifacts = []
+          for i, name in enumerate(("bom.json", "bom.spdx.json", "license-compliance.json")):
+              source = root / "sbom" / name
+              if source.is_file():
+                  shutil.copyfile(source, output / name)
+                  artifacts.append({"type":"json","path":name})
+              else:
+                  checks[i] = False
+          passed = all(checks)
+          start = root / "sbom-start"
+          duration = max(0, time.time_ns() // 1000000 - int(start.read_text())) if start.exists() else 0
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"CycloneDX","version":"5.2.0"},"category":"sbom","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":3,"passed":sum(checks),"failed":3-sum(checks),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
+          (output / "report.json").write_text(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("SBOM gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-sbom-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sbom-envelope/
           if-no-files-found: error
           retention-days: 14
