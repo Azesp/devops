@@ -81,13 +81,28 @@ jobs:
           artifacts = []
           native = root / "container-security/summary.json"
           if native.is_file():
-              data = json.loads(native.read_text())
+              try:
+                  data = json.loads(native.read_text())
+              except (OSError, ValueError):
+                  data = {}
+                  passed = False
               if not isinstance(data, dict):
                   passed = False
               shutil.copyfile(native, output / native.name)
               artifacts.append({"type":"json","path":native.name})
           else:
               passed = False
+          counts = {}
+          try:
+              data = json.loads(native.read_text())
+              counts = data.get("severity", {})
+              if not all(isinstance(v, int) and v >= 0 for v in counts.values()):
+                  raise ValueError("Invalid severity counts")
+          except (OSError, ValueError, KeyError, TypeError, AttributeError):
+              counts = {}
+              passed = False
+          (output / "metrics.json").write_text(json.dumps({"severity":counts}))
+          artifacts.append({"type":"json","path":"metrics.json"})
           report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Trivy","version":"unknown"},"category":"container-security","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
