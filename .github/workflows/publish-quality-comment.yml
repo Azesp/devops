@@ -1,0 +1,57 @@
+name: Publish consolidated PR quality comment
+on:
+  workflow_call:
+    inputs:
+      source-workflow:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+jobs:
+  publish:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: quality-comment-${{ github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_WORKFLOW: ${{ inputs.source-workflow }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Validate source and publish bounded status
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          run = event["workflow_run"]
+          def api(path, *args):
+              return json.loads(subprocess.check_output(["gh","api",path,*args], text=True))
+          if run["name"] != os.environ["EXPECTED_WORKFLOW"] or run["status"] != "completed":
+              raise SystemExit("Unexpected source workflow")
+          if len(run["pull_requests"]) != 1:
+              raise SystemExit("Ambiguous PR association")
+          number = run["pull_requests"][0]["number"]
+          pr = api(f"repos/{repo}/pulls/{number}")
+          if pr["state"] != "open" or pr["head"]["repo"]["full_name"] != repo or pr["head"]["sha"] != run["head_sha"]:
+              raise SystemExit("Stale or untrusted PR")
+          marker = "<!-- azesp-quality-report:v1 -->"
+          status = "PASS" if run["conclusion"] == "success" else "FAIL"
+          body = f"{marker}\n## Engineering quality report\n\n**Workflow status: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nCommit: `{run['head_sha']}`\n"
+          comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
+          owned = [c for page in comments for c in page if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(marker)]
+          if len(owned) > 1:
+              raise SystemExit("Duplicate bot comments require review")
+          if owned:
+              previous = re.search(r"/actions/runs/(\d+)", owned[0]["body"])
+              if previous and int(previous.group(1)) > run["id"]:
+                  raise SystemExit("Newer report already published")
+              api(f"repos/{repo}/issues/comments/{owned[0]['id']}", "-X", "PATCH", "-f", f"body={body}")
+          else:
+              api(f"repos/{repo}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
+          PY
