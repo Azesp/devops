@@ -35,6 +35,7 @@ jobs:
           docker pull "$IMAGE"
           docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --config "/src/$RULES" --metrics off --disable-version-check --sarif --output /reports/semgrep.sarif .
       - name: Enforce security severity gate
+        id: gate
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -58,5 +59,27 @@ jobs:
         with:
           name: sast-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sast/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate standard security gate envelope
+        if: always()
+        env:
+          GATE: ${{ steps.gate.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sast-envelope"
+          output.mkdir(exist_ok=True)
+          passed = os.environ["GATE"] == "success"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Semgrep","version":"unknown"},"category":"sast","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          (output / "report.json").write_text(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("Security gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-sast-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sast-envelope/
           if-no-files-found: error
           retention-days: 14
