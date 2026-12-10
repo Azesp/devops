@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
+      - run: dotnet --version > "$RUNNER_TEMP/scanner-version"
       - name: Restore and collect vulnerabilities
         run: |
           mkdir -p "$RUNNER_TEMP/security"
@@ -99,7 +100,9 @@ jobs:
               passed = False
           (output / "metrics.json").write_text(json.dumps({"severity":counts}))
           artifacts.append({"type":"json","path":"metrics.json"})
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"NuGet audit","version":"unknown"},"category":"dependency-security","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
+          version_file = root / "scanner-version"
+          version = version_file.read_text().strip().splitlines()[0][:100] if version_file.exists() and version_file.read_text().strip() else "unknown"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"NuGet audit","version":version},"category":"dependency-security","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Security gate failed")
