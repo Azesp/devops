@@ -1,0 +1,73 @@
+import io
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import textwrap
+import unittest
+import zipfile
+from unittest.mock import patch
+
+SOURCE = pathlib.Path(".github/workflows/publish-quality-comment.yml").read_text()
+CODE = textwrap.dedent(SOURCE.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
+
+class PublisherTests(unittest.TestCase):
+    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False):
+        repo = "Azesp/example"
+        run = dict(id=123, name="Quality", status="completed", conclusion="success", run_attempt=1, head_sha="a"*40, pull_requests=[{"number": 7}], path=".github/workflows/quality.yml")
+        pr = dict(state="open", head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
+        report = dict(category="test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
+        summary = dict(schemaVersion="1.0", passed=True, missing=[], reports=[report])
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("summary.json", json.dumps(summary))
+        writes = []
+        def gh(args, **kwargs):
+            path = args[2]
+            if "-X" in args:
+                writes.append(args)
+                return "{}"
+            if path.endswith("/pulls/7"):
+                return json.dumps(pr)
+            if path.endswith("/runs/123"):
+                return json.dumps(dict(run, run_attempt=2 if stale else 1))
+            if "/artifacts?" in path:
+                return json.dumps([{"artifacts":[] if missing else [{"name":"consolidated-quality-1","expired":False,"size_in_bytes":len(archive.getvalue()),"id":5}]}])
+            if path.endswith("/zip"):
+                return archive.getvalue()
+            if "/comments?" in path:
+                return json.dumps([[{"id":9,"user":{"login":"github-actions[bot]"},"body":"<!-- azesp-quality-report:v1 -->"}]] if existing else [[]])
+            raise AssertionError(path)
+        with tempfile.TemporaryDirectory() as d:
+            event = pathlib.Path(d)/"event.json"
+            event.write_text(json.dumps({"workflow_run":run}))
+            env = dict(GITHUB_REPOSITORY=repo,GITHUB_EVENT_PATH=str(event),EXPECTED_WORKFLOW="Quality",EXPECTED_PATH=run["path"],EXPECTED_CATEGORIES="test")
+            with patch.dict(os.environ,env), patch.object(subprocess,"check_output",side_effect=gh):
+                if stale:
+                    with self.assertRaises(SystemExit):
+                        exec(compile(CODE,"publisher","exec"),{})
+                else:
+                    exec(compile(CODE,"publisher","exec"),{})
+        return writes
+
+    def test_pass(self):
+        writes=self.exercise()
+        self.assertEqual(len(writes),1)
+        self.assertIn("POST",writes[0])
+        self.assertIn("| test | PASS |",writes[0][-1])
+
+    def test_missing(self):
+        self.assertIn("INVALID OR MISSING",self.exercise(missing=True)[0][-1])
+
+    def test_wrong_run(self):
+        self.assertIn("INVALID OR MISSING",self.exercise(wrong_run=True)[0][-1])
+
+    def test_stale(self):
+        self.assertEqual(self.exercise(stale=True),[])
+
+    def test_update(self):
+        self.assertIn("PATCH",self.exercise(existing=True)[0])
+
+if __name__ == "__main__":
+    unittest.main()
