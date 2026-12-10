@@ -27,7 +27,10 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
-      - run: mkdir -p "$RUNNER_TEMP/quality"
+      - run: |
+          mkdir -p "$RUNNER_TEMP/quality"
+          date +%s%3N > "$RUNNER_TEMP/quality-start"
+          dotnet --version > "$RUNNER_TEMP/quality-sdk"
       - run: dotnet restore "$SOLUTION"
       - name: Analyze
         id: analyze
@@ -51,13 +54,23 @@ jobs:
           FORMAT: ${{ steps.format.outcome }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib
+          import json, os, pathlib, time, shutil
           root = pathlib.Path(os.environ["RUNNER_TEMP"])
           output = root / "quality-envelope"
           output.mkdir(exist_ok=True)
           checks = [os.environ["ANALYZE"] == "success", os.environ["FORMAT"] == "success"]
           passed = all(checks)
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet quality","version":"10"},"category":"code-quality","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":2,"passed":sum(checks),"failed":2-sum(checks),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          start = root / "quality-start"
+          sdk = root / "quality-sdk"
+          duration = max(0, time.time_ns() // 1000000 - int(start.read_text())) if start.exists() else 0
+          version = sdk.read_text().strip() if sdk.exists() else "unknown"
+          artifacts = []
+          source = root / "quality"
+          for index, file in enumerate(sorted(source.rglob("*.json")) + sorted(source.rglob("*.sarif"))):
+              name = f"evidence-{index}{file.suffix}"
+              shutil.copyfile(file, output / name)
+              artifacts.append({"type":"sarif" if file.suffix == ".sarif" else "json","path":name})
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet quality","version":version},"category":"code-quality","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":2,"passed":sum(checks),"failed":2-sum(checks),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Code quality gate failed")
