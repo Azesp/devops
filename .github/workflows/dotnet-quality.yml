@@ -30,12 +30,12 @@ jobs:
       - run: |
           mkdir -p "$RUNNER_TEMP/quality"
           date +%s%3N > "$RUNNER_TEMP/quality-start"
-          sdk=$(dotnet --list-sdks | awk '$1 ~ /^10\\./ {print $1}' | sort -V | tail -1)
+          sdk=$(dotnet --list-sdks | awk '$1 ~ /^10[.]/ {print $1}' | sort -V | tail -1)
           test -n "$sdk"
           printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$sdk" > "$RUNNER_TEMP/quality-global.json"
           if [ ! -f global.json ]; then cp "$RUNNER_TEMP/quality-global.json" global.json; fi
           dotnet --version > "$RUNNER_TEMP/quality-sdk"
-          grep -q '^10\\.' "$RUNNER_TEMP/quality-sdk"
+          grep -q '^10[.]' "$RUNNER_TEMP/quality-sdk"
       - run: dotnet restore "$SOLUTION"
       - name: Analyze
         id: analyze
