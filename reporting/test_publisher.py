@@ -13,13 +13,17 @@ SOURCE = pathlib.Path(".github/workflows/publish-quality-comment.yml").read_text
 CODE = textwrap.dedent(SOURCE.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
 
 class PublisherTests(unittest.TestCase):
-    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False):
+    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False, bad_counts=False):
         repo = "Azesp/example"
         run = dict(id=123, name="Quality", status="completed", conclusion="success", run_attempt=1, head_sha="a"*40, pull_requests=[{"number": 7}], path=".github/workflows/quality.yml")
         pr = dict(state="open", head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
         report = dict(category="test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
+        report.update(summary=dict(total=3, passed=2, failed=0, skipped=1, warnings=0), durationMs=1250)
+        if bad_counts:
+            report["summary"]["passed"] = "<unsafe>"
         if failed:
             report.update(status="failed", qualityGate={"passed":False})
+            report["summary"].update(passed=1, failed=1)
         summary = dict(schemaVersion="1.0", passed=not failed, missing=[], reports=[report,report] if duplicate else [report])
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as z:
@@ -57,7 +61,10 @@ class PublisherTests(unittest.TestCase):
         writes=self.exercise()
         self.assertEqual(len(writes),1)
         self.assertIn("POST",writes[0])
-        self.assertIn("| test | PASS |",writes[0][-1])
+        self.assertIn("| test | PASS | 3 | 2 | 0 | 1 | 0 | 1.25s |",writes[0][-1])
+
+    def test_bad_counts(self):
+        self.assertIn("INVALID OR MISSING",self.exercise(bad_counts=True)[0][-1])
 
     def test_missing(self):
         self.assertIn("INVALID OR MISSING",self.exercise(missing=True)[0][-1])
