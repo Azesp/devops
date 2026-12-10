@@ -1,0 +1,111 @@
+name: Publish consolidated PR quality comment
+on:
+  workflow_call:
+    inputs:
+      source-workflow:
+        type: string
+        required: true
+      expected-categories:
+        type: string
+        required: true
+      source-workflow-path:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+jobs:
+  publish:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: quality-comment-${{ github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_WORKFLOW: ${{ inputs.source-workflow }}
+      EXPECTED_CATEGORIES: ${{ inputs.expected-categories }}
+      EXPECTED_PATH: ${{ inputs.source-workflow-path }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Validate source and publish bounded status
+        run: |
+          python3 - <<'PY'
+          import io, json, os, re, subprocess, zipfile
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          run = event["workflow_run"]
+          def api(path, *args):
+              return json.loads(subprocess.check_output(["gh","api",path,*args], text=True))
+          if run["name"] != os.environ["EXPECTED_WORKFLOW"] or run["status"] != "completed":
+              raise SystemExit("Unexpected source workflow")
+          if len(run["pull_requests"]) != 1:
+              raise SystemExit("Ambiguous PR association")
+          number = run["pull_requests"][0]["number"]
+          pr = api(f"repos/{repo}/pulls/{number}")
+          if pr["state"] != "open" or pr["head"]["repo"]["full_name"] != repo or pr["head"]["sha"] != run["head_sha"]:
+              raise SystemExit("Stale or untrusted PR")
+          marker = "<!-- azesp-quality-report:v1 -->"
+          latest = api(f"repos/{repo}/actions/runs/{run['id']}")
+          if latest["run_attempt"] != run["run_attempt"] or latest["status"] != "completed" or latest["path"] != os.environ["EXPECTED_PATH"]:
+              raise SystemExit("Stale attempt or unexpected workflow path")
+          expected = os.environ["EXPECTED_CATEGORIES"].split()
+          if not expected or len(expected) != len(set(expected)) or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", x) for x in expected):
+              raise SystemExit("Invalid expected categories")
+          rows = []
+          valid = False
+          try:
+              pages = api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100", "--paginate", "--slurp")
+              artifacts = [a for page in pages for a in page["artifacts"] if a["name"] == f"consolidated-quality-{run['run_attempt']}" and not a["expired"]]
+              if len(artifacts) != 1 or not 0 < artifacts[0]["size_in_bytes"] <= 4000000:
+                  raise ValueError("Missing or oversized artifact")
+              raw = subprocess.check_output(["gh", "api", f"repos/{repo}/actions/artifacts/{artifacts[0]['id']}/zip"])
+              if len(raw) > 4000000:
+                  raise ValueError("Oversized archive")
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  members = [m for m in z.infolist() if m.filename == "summary.json"]
+                  if len(members) != 1 or members[0].file_size > 2000000:
+                      raise ValueError("Invalid summary member")
+                  summary = json.loads(z.read(members[0]))
+              if summary["schemaVersion"] != "1.0" or type(summary["passed"]) is not bool:
+                  raise ValueError("Invalid summary")
+              reports = {}
+              for report in summary["reports"]:
+                  category = report["category"]
+                  if category not in expected or category in reports or report["runId"] != str(run["id"]):
+                      raise ValueError("Unexpected report identity")
+                  state = report["status"]
+                  gate = report["qualityGate"]["passed"]
+                  if state not in ("passed", "failed", "skipped", "error") or type(gate) is not bool or (gate and state != "passed"):
+                      raise ValueError("Invalid gate")
+                  reports[category] = gate
+              missing = sorted(set(expected) - reports.keys())
+              if summary["missing"] != missing or summary["passed"] != (not missing and all(reports.values())):
+                  raise ValueError("Inconsistent summary")
+              rows = [f"| {category} | " + ("PASS" if reports.get(category) else "FAIL" if category in reports else "MISSING") + " |" for category in expected]
+              valid = summary["passed"]
+          except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
+              rows = ["| Consolidated evidence | INVALID OR MISSING |"]
+          status = "PASS" if run["conclusion"] == "success" and valid else "FAIL"
+          body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
+          body += "\n| Category | Gate |\n|---|---|\n" + "\n".join(rows) + "\n"
+          comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
+          owned = [c for page in comments for c in page if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(marker)]
+          if len(owned) > 1:
+              raise SystemExit("Duplicate bot comments require review")
+          latest = api(f"repos/{repo}/actions/runs/{run['id']}")
+          current = api(f"repos/{repo}/pulls/{number}")
+          if latest["run_attempt"] != run["run_attempt"] or current["state"] != "open" or current["head"]["sha"] != run["head_sha"]:
+              raise SystemExit("Source changed before publication")
+          if owned:
+              previous = re.search(r"/actions/runs/(\d+)", owned[0]["body"])
+              previous_attempt = re.search(r"(?m)^Attempt: (\d+)$", owned[0]["body"])
+              if previous and (int(previous.group(1)) > run["id"] or (int(previous.group(1)) == run["id"] and previous_attempt and int(previous_attempt.group(1)) > run["run_attempt"])):
+                  raise SystemExit("Newer report already published")
+              api(f"repos/{repo}/issues/comments/{owned[0]['id']}", "-X", "PATCH", "-f", f"body={body}")
+          else:
+              api(f"repos/{repo}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
+          PY
