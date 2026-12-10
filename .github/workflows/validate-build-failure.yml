@@ -23,7 +23,23 @@ jobs:
           import re
           w=Path(".github/workflows/dotnet-build.yml").read_text()
           a=Path("actions/dotnet-build/action.yml").read_text()
-          w=w[w.index("      - name: Select SDK"):w.index("      - uses: actions/upload-artifact")]
+          w=w[w.index("      - name: Select SDK"):w.index("      - name: Verify consolidation rejects failure
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validation-venv"
+          source "$RUNNER_TEMP/validation-venv/bin/activate"
+          pip install -r reporting/requirements.txt
+          rc=0
+          python3 reporting/consolidate.py --input "$RUNNER_TEMP/build-report" --output "$RUNNER_TEMP/build-consolidated" --expected build || rc=$?
+          test "$rc" -eq 1
+          python3 - <<'PY'
+          import json, os, pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"build-consolidated"
+          r=json.loads((root/"summary.json").read_text())
+          assert r["passed"] is False and r["missing"]==[]
+          assert len(r["reports"])==1 and r["reports"][0]["category"]=="build"
+          assert (root/"index.html").is_file()
+          PY
+      - uses: actions/upload-artifact")]
           a=a[a.index("    - name: Select SDK"):]
           a=re.sub(r"^      shell: bash\n", "", a, flags=re.M)
           a=re.sub(r"^      env:\n        SOLUTION: .*\n", "", a, flags=re.M)
