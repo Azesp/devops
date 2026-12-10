@@ -5,9 +5,6 @@ on:
       project:
         type: string
         required: true
-      report_to_pr:
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -55,39 +52,3 @@ jobs:
           path: ${{ runner.temp }}/coverage/**/coverage.cobertura.xml
           if-no-files-found: error
           retention-days: 14
-  report:
-    needs: coverage
-    if: inputs.report_to_pr && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPORT: ${{ needs.coverage.outputs.report }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-    steps:
-      - name: Update coverage comment
-        run: |
-          python3 - <<'PY'
-          import os, json, urllib.request
-          base = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"]
-          marker = "<!-- azesp-coverage-report -->"
-          body = marker + "\n## Azesp coverage report\n\n" + os.environ["REPORT"] + "\n\n[CI details](" + os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"] + ")"
-          headers = {"Authorization":"Bearer " + os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","Content-Type":"application/json"}
-          def request(path, method="GET", payload=None):
-              req = urllib.request.Request(base+path, headers=headers, method=method, data=json.dumps(payload).encode() if payload is not None else None)
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  return json.load(response)
-          path = "/issues/" + os.environ["PR_NUMBER"] + "/comments"
-          page = 1
-          while True:
-              comments = request(path + "?per_page=100&page=" + str(page))
-              for comment in comments:
-                  if comment["user"]["login"] == "github-actions[bot]" and comment["body"].startswith(marker):
-                      request("/issues/comments/" + str(comment["id"]), "PATCH", {"body":body})
-                      raise SystemExit(0)
-              if len(comments) < 100:
-                  break
-              page += 1
-          request(path, "POST", {"body":body})
-          PY

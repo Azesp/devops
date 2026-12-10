@@ -7,13 +7,9 @@ permissions:
   contents: read
 jobs:
   coverage:
-    permissions:
-      contents: read
-      pull-requests: write
     uses: ./.github/workflows/dotnet-coverage.yml
     with:
       project: coverage-smoke/CoverageSmoke.csproj
-      report_to_pr: true
 
   negative:
     runs-on: ubuntu-latest
@@ -27,6 +23,8 @@ jobs:
           import pathlib, re, textwrap, tempfile, os
           from unittest.mock import patch
           source = pathlib.Path(".github/workflows/dotnet-coverage.yml").read_text()
+          assert "pull-requests: write" not in source
+          assert "report_to_pr" not in source
           script = textwrap.dedent(re.search(r"python3 - <<'PY'\n(.*?)\n          PY", source, re.S).group(1))
           with tempfile.TemporaryDirectory() as d:
               root = pathlib.Path(d)
