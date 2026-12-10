@@ -37,6 +37,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --image-src remote --scanners vuln --format json --output /reports/trivy.json --exit-code 0 "$TARGET"
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" convert --format sarif --output /reports/trivy.sarif /reports/trivy.json
       - name: Enforce vulnerability gate and publish summary
+        id: gate
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -63,3 +64,25 @@ jobs:
           path: ${{ runner.temp }}/container-security/
           retention-days: 14
           if-no-files-found: error
+      - name: Generate standard security gate envelope
+        if: always()
+        env:
+          GATE: ${{ steps.gate.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "container-security-envelope"
+          output.mkdir(exist_ok=True)
+          passed = os.environ["GATE"] == "success"
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Trivy","version":"unknown"},"category":"container-security","status":"passed" if passed else "failed","durationMs":0,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":[],"qualityGate":{"passed":passed}}
+          (output / "report.json").write_text(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("Security gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-report-container-security-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/container-security-envelope/
+          if-no-files-found: error
+          retention-days: 14
