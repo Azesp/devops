@@ -1,8 +1,5 @@
 name: Validate expected code quality adapter failure
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/validate-quality-adapter-failure.yml'
   workflow_dispatch:
 permissions:
   contents: read
