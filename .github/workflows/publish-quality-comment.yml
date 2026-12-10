@@ -73,6 +73,7 @@ jobs:
               if summary["schemaVersion"] != "1.0" or type(summary["passed"]) is not bool:
                   raise ValueError("Invalid summary")
               reports = {}
+              details = {}
               for report in summary["reports"]:
                   category = report["category"]
                   if category not in expected or category in reports or report["runId"] != str(run["id"]):
@@ -81,17 +82,25 @@ jobs:
                   gate = report["qualityGate"]["passed"]
                   if state not in ("passed", "failed", "skipped", "error") or type(gate) is not bool or (gate and state != "passed"):
                       raise ValueError("Invalid gate")
+                  counts = report["summary"]
+                  keys = ("total", "passed", "failed", "skipped", "warnings")
+                  duration = report["durationMs"]
+                  if any(type(counts[k]) is not int or not 0 <= counts[k] <= 1000000000 for k in keys) or type(duration) is not int or not 0 <= duration <= 86400000:
+                      raise ValueError("Invalid metrics")
+                  if counts["total"] != counts["passed"] + counts["failed"] + counts["skipped"] or (gate and counts["failed"]):
+                      raise ValueError("Inconsistent metrics")
                   reports[category] = gate
+                  details[category] = " | ".join(str(counts[k]) for k in keys) + f" | {duration / 1000:.2f}s"
               missing = sorted(set(expected) - reports.keys())
               if summary["missing"] != missing or summary["passed"] != (not missing and all(reports.values())):
                   raise ValueError("Inconsistent summary")
-              rows = [f"| {category} | " + ("PASS" if reports.get(category) else "FAIL" if category in reports else "MISSING") + " |" for category in expected]
+              rows = [f"| {category} | " + ("PASS" if reports.get(category) else "FAIL" if category in reports else "MISSING") + " | " + details.get(category, "— | — | — | — | — | —") + " |" for category in expected]
               valid = summary["passed"]
           except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
-              rows = ["| Consolidated evidence | INVALID OR MISSING |"]
+              rows = ["| Consolidated evidence | INVALID OR MISSING | — | — | — | — | — | — |"]
           status = "PASS" if run["conclusion"] == "success" and valid else "FAIL"
           body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
-          body += "\n| Category | Gate |\n|---|---|\n" + "\n".join(rows) + "\n"
+          body += "\n| Category | Gate | Total | Passed | Failed | Skipped | Warnings | Duration |\n|---|---|---:|---:|---:|---:|---:|---:|\n" + "\n".join(rows) + "\n"
           comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
           owned = [c for page in comments for c in page if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(marker)]
           if len(owned) > 1:
