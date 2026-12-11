@@ -1,0 +1,24 @@
+name: PR compliance
+on:
+  workflow_call:
+    inputs:
+      validator-ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate immutable reference
+        env:
+          VALIDATOR_REF: ${{ inputs.validator-ref }}
+        run: '[[ "$VALIDATOR_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Azesp/devops
+          ref: ${{ inputs.validator-ref }}
+          persist-credentials: false
+      - run: python3 reporting/check_pr_description.py
