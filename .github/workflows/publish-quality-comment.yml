@@ -57,9 +57,12 @@ jobs:
               raise SystemExit("Invalid expected categories")
           rows = []
           valid = False
+          inventory = []
+          sections = []
           try:
               pages = api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100", "--paginate", "--slurp")
-              artifacts = [a for page in pages for a in page["artifacts"] if a["name"] == f"consolidated-quality-{run['run_attempt']}" and not a["expired"]]
+              inventory = [a for page in pages for a in page["artifacts"]]
+              artifacts = [a for a in inventory if a["name"] == f"consolidated-quality-{run['run_attempt']}" and not a["expired"]]
               if len(artifacts) != 1 or not 0 < artifacts[0]["size_in_bytes"] <= 4000000:
                   raise ValueError("Missing or oversized artifact")
               raw = subprocess.check_output(["gh", "api", f"repos/{repo}/actions/artifacts/{artifacts[0]['id']}/zip"])
@@ -74,6 +77,7 @@ jobs:
                   raise ValueError("Invalid summary")
               reports = {}
               details = {}
+              report_sections = {}
               for report in summary["reports"]:
                   category = report["category"]
                   if category not in expected or category in reports or report["runId"] != str(run["id"]):
@@ -89,6 +93,35 @@ jobs:
                       raise ValueError("Invalid metrics")
                   if counts["total"] != counts["passed"] + counts["failed"] + counts["skipped"] or (gate and counts["failed"]):
                       raise ValueError("Inconsistent metrics")
+                  files = report.get("artifacts", [])
+                  findings = report.get("findings", [])
+                  if not isinstance(files, list) or not isinstance(findings, list) or len(files) > 100 or len(findings) > 10000:
+                      raise ValueError("Invalid report detail inventory")
+                  severity_counts = {s: 0 for s in ("critical", "high", "medium", "low", "info")}
+                  for finding in findings:
+                      severity = finding["severity"]
+                      if severity not in severity_counts:
+                          raise ValueError("Invalid severity")
+                      severity_counts[severity] += 1
+                  lines = [f"<details{' open' if not gate else ''}>", f"<summary>{category} — {state.upper()}</summary>", "", f"Total: {counts['total']} · Passed: {counts['passed']} · Failed: {counts['failed']} · Skipped: {counts['skipped']} · Warnings: {counts['warnings']}", "", "Findings by severity: " + ", ".join(f"{s}: {n}" for s, n in severity_counts.items()), "", "Declared report files:"]
+                  for file in files[:20]:
+                      kind = file["type"]
+                      if kind not in ("json", "html", "trx", "junit", "sarif", "cobertura", "other"):
+                          raise ValueError("Invalid artifact type")
+                      # File names and finding messages may contain sensitive data.
+                      # Publish format only until producer redaction is verified.
+                      path = file.get("path", "")
+                      # Restrict public filenames to known report names; arbitrary
+                      # producer paths may disclose customer or environment data.
+                      safe_names = {"index.html", "summary.json", "report.json", "metrics.json", "coverage.cobertura.xml", "license-compliance.json", "bom.json", "sbom.json", "test-results.trx", "junit-results.xml"}
+                      label = f" — `{path}`" if isinstance(path, str) and path in safe_names else ""
+                      lines.append(f"- {kind.upper()} report{label}")
+                  if not files:
+                      lines.append("- No files declared")
+                  if len(files) > 20:
+                      lines.append("- Additional files in original report archive")
+                  lines.extend(["", "</details>", ""])
+                  report_sections[category] = "\n".join(lines)
                   reports[category] = gate
                   details[category] = " | ".join(str(counts[k]) for k in keys) + f" | {duration / 1000:.2f}s"
               missing = sorted(set(expected) - reports.keys())
@@ -96,11 +129,28 @@ jobs:
                   raise ValueError("Inconsistent summary")
               rows = [f"| {category} | " + ("PASS" if reports.get(category) else "FAIL" if category in reports else "MISSING") + " | " + details.get(category, "— | — | — | — | — | —") + " |" for category in expected]
               valid = summary["passed"]
+              sections = [report_sections[k] for k in expected if k in report_sections]
           except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
               rows = ["| Consolidated evidence | INVALID OR MISSING | — | — | — | — | — | — |"]
           status = "PASS" if run["conclusion"] == "success" and valid else "FAIL"
           body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
           body += "\n| Category | Gate | Total | Passed | Failed | Skipped | Warnings | Duration |\n|---|---|---:|---:|---:|---:|---:|---:|\n" + "\n".join(rows) + "\n"
+          detail_text = "\n".join(sections)
+          body += "\n### Execution details\n\n" + (detail_text if len(detail_text) <= 24000 else "Details exceed inline limit; download original reports.") + "\n"
+          body += "\n### Downloadable execution reports\n\n"
+          eligible = [a for a in inventory if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", a.get("name", "")) and a["name"].endswith("-" + str(run["run_attempt"])) and type(a.get("id")) is int and a["id"] > 0]
+          for artifact in sorted(eligible, key=lambda a: (a["name"], a["id"]))[:100]:
+              name = artifact["name"]
+              expiry = artifact.get("expires_at", "")
+              expiry = expiry if re.fullmatch(r"[0-9TZ:+.-]{10,40}", expiry) else "not supplied"
+              if artifact.get("expired"):
+                  body += f"- `{name}` — expired\n"
+              else:
+                  body += f"- [`{name}` (ZIP)](https://github.com/{repo}/actions/runs/{run['id']}/artifacts/{artifact['id']}) — expires: {expiry}\n"
+          if not eligible:
+              body += "No current-attempt report archives discovered.\n"
+          if len(eligible) > 100:
+              body += "Additional archives available on the execution page.\n"
           comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
           owned = [c for page in comments for c in page if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(marker)]
           if len(owned) > 1:

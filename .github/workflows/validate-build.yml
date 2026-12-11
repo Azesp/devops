@@ -34,5 +34,55 @@ jobs:
           assert r["tool"]["version"].startswith("10.")
           PY
 
+  verify-bundle:
+    needs: consolidate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-evidence-${{ github.run_attempt }}
+      - run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("all-reports.zip") as z:
+              assert z.testzip() is None
+              assert {"summary.json", "index.html", "reports/build/report.json", "reports/build/metrics.json"} <= set(z.namelist())
+          PY
+
   negative:
     uses: ./.github/workflows/validate-build-failure.yml
+
+  verify-bundle-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise actual bundler with synthetic credentials
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess, sys, tempfile, textwrap
+          workflow = pathlib.Path(".github/workflows/consolidated-report.yml").read_text()
+          step = workflow.split("- name: Bundle validated report evidence", 1)[1]
+          script = textwrap.dedent(step.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+          for marker in ["ordinary metrics", "AZESP_SYNTHETIC_" + "a"*32, "-----BEGIN PRIVATE KEY-----", "ghp_" + "a"*36, "github_pat_" + "a"*40, "Authorization: Bearer " + "a"*32]:
+              with tempfile.TemporaryDirectory() as tmp:
+                  root = pathlib.Path(tmp)
+                  incoming = root / "incoming" / "build"
+                  incoming.mkdir(parents=True)
+                  out = root / "consolidated"
+                  out.mkdir()
+                  report = {"category":"build","artifacts":[{"path":"metrics.json"}]}
+                  (incoming / "report.json").write_text(json.dumps(report))
+                  (incoming / "metrics.json").write_text(json.dumps({"fixture":marker}))
+                  (out / "summary.json").write_text(json.dumps({"reports":[report]}))
+                  (out / "index.html").write_text("fixture")
+                  result = subprocess.run([sys.executable, "-c", script], cwd=root, capture_output=True)
+                  bundle = root / "evidence-bundle" / "all-reports.zip"
+                  if marker == "ordinary metrics":
+                      assert result.returncode == 0 and bundle.is_file()
+                  else:
+                      assert result.returncode != 0 and not bundle.exists()
+                      assert b"Potential credential material" in result.stderr
+                      assert marker.encode() not in result.stdout + result.stderr
+          PY
