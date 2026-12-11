@@ -278,7 +278,7 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY'
-          import json, pathlib, zipfile
+          import json, pathlib, zipfile, re
           root = pathlib.Path("incoming").resolve()
           out = pathlib.Path("consolidated")
           summary = out / "summary.json"
@@ -298,6 +298,12 @@ jobs:
                   files.append((target, "reports/" + report["category"] + "/" + artifact["path"]))
           if len(files) > 1000 or sum(p.stat().st_size for p, _ in files) > 100_000_000:
               raise SystemExit("Evidence bundle exceeds limits")
+          # Defense in depth: reject recognizable credential material; producers must redact first.
+          patterns = [rb"AZESP_SYNTHETIC_[a-f0-9]{32}", rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----", rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{30,}", rb"(?i)authorization[\x22\x27\s:]+bearer\s+[A-Za-z0-9._~+/=-]{16,}"]
+          for source, _ in files:
+              data = source.read_bytes()
+              if any(re.search(pattern, data) for pattern in patterns):
+                  raise SystemExit("Potential credential material in evidence; bundle withheld")
           names = [name for _, name in files]
           if len(names) != len(set(names)):
               raise SystemExit("Duplicate bundle member")
