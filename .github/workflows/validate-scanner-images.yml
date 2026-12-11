@@ -15,14 +15,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          for image in ghcr.io/gitleaks/gitleaks:v8.24.3 semgrep/semgrep:1.120.0; do
+          for image in ghcr.io/gitleaks/gitleaks:v8.24.3 semgrep/semgrep:1.189.0; do
             docker pull "$image"
             digest=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
             [[ "$digest" =~ @sha256:[0-9a-f]{64}$ ]]
             printf '%s -> %s\n' "$image" "$digest" | tee -a evidence/scanners.txt
             case "$image" in
               *gitleaks*) docker run --rm --network none "$digest" version | tee -a evidence/scanners.txt ;;
-              *) docker run --rm --network none "$digest" semgrep --version | tee -a evidence/scanners.txt ;;
+              *)
+                docker run --rm --network none "$digest" semgrep --version | tee -a evidence/scanners.txt
+                grep -Fx "1.189.0" evidence/scanners.txt
+                docker run --rm --network none --entrypoint python3 "$digest" -m pip list --format=json > evidence/semgrep-python-packages.json
+                docker run --rm --network none --entrypoint sh "$digest" -c 'if command -v dpkg-query >/dev/null; then dpkg-query -W; elif command -v apk >/dev/null; then apk info -v; else exit 1; fi' > evidence/semgrep-os-packages.txt
+                ;;
             esac
           done
           cat evidence/scanners.txt >> "$GITHUB_STEP_SUMMARY"
