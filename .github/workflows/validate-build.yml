@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: consolidated-quality-${{ github.run_attempt }}
+          name: engineering-evidence-${{ github.run_attempt }}
       - run: |
           python3 - <<'PY'
           import zipfile
