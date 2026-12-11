@@ -36,7 +36,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sast"
           docker pull "$IMAGE"
           docker run --rm --network none "$IMAGE" semgrep --version > "$RUNNER_TEMP/scanner-version" || true
-          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --config "/src/$RULES" --metrics off --disable-version-check --sarif --output /reports/semgrep.sarif .
+          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/sast:/reports" -w /src "$IMAGE" semgrep scan --strict --config "/src/$RULES" --metrics off --disable-version-check --sarif --output /reports/semgrep.sarif .
       - name: Enforce security severity gate
         id: gate
         run: |
@@ -100,6 +100,8 @@ jobs:
                   for finding in run.get("results", []):
                       level = finding.get("level") or rules.get(finding.get("ruleId"), {}).get("defaultConfiguration", {}).get("level", "error")
                       counts[level] = counts.get(level, 0) + 1
+              if counts.get("error", 0) or set(counts) != {"error", "warning", "note"}:
+                  passed = False
               if not all(isinstance(v, int) and v >= 0 for v in counts.values()):
                   raise ValueError("Invalid severity counts")
           except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -109,7 +111,7 @@ jobs:
           artifacts.append({"type":"json","path":"metrics.json"})
           version_file = root / "scanner-version"
           version = version_file.read_text().strip().splitlines()[0][:100] if version_file.exists() and version_file.read_text().strip() else "unknown"
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Semgrep","version":version},"category":"sast","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"Semgrep","version":version},"category":"sast","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":1,"passed":int(passed),"failed":int(not passed),"skipped":0,"warnings":counts.get("warning",0)},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Security gate failed")

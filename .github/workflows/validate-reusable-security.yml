@@ -1,0 +1,23 @@
+name: Validate reusable security workflows
+on:
+  # Historical negative integration: repository contains security test fixtures.
+  # Run manually; expected SAST and consolidation failures are evidence.
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  secrets:
+    uses: ./.github/workflows/secret-scan.yml
+    with:
+      gitleaks-image: ghcr.io/gitleaks/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+  sast:
+    uses: ./.github/workflows/sast.yml
+    with:
+      scanner-image: semgrep/semgrep@sha256:8a93e2e3652eb807cc884e8e7bb4ee81bde27fbe8f6e01ac344b918b0f5eed2b
+      rules-path: security/rules/csharp.yml
+  consolidate:
+    if: always()
+    needs: [secrets, sast]
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: secret-scan sast
