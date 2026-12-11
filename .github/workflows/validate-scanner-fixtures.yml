@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
-      SEMGREP: semgrep/semgrep@sha256:8a93e2e3652eb807cc884e8e7bb4ee81bde27fbe8f6e01ac344b918b0f5eed2b
+      GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+      SEMGREP: semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -36,6 +36,8 @@ jobs:
           done
           docker pull "$GITLEAKS"
           docker pull "$SEMGREP"
+          docker run --rm --network none "$GITLEAKS" version | grep -Ex "v?8\\.30\\.1"
+          docker run --rm --network none "$SEMGREP" semgrep --version | grep -Fx "1.189.0"
       - name: Execute clean and negative scanners
         run: |
           set -euo pipefail
