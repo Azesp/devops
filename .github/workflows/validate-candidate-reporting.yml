@@ -1,0 +1,88 @@
+name: Validate candidate multi-artifact reporting
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/validate-candidate-reporting.yml'
+      - 'reporting/candidate_reporting_fixture.py'
+permissions:
+  contents: read
+jobs:
+  produce:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/52-multi-artifact-reporting'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 reporting/candidate_reporting_fixture.py produce fixture-output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-positive-build
+          path: fixture-output/fixture-positive-build/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-positive-test
+          path: fixture-output/fixture-positive-test/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-failed-build
+          path: fixture-output/fixture-failed-build/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-failed-test
+          path: fixture-output/fixture-failed-test/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-missing-build
+          path: fixture-output/fixture-missing-build/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-recovery-build
+          path: fixture-output/fixture-recovery-build/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixture-recovery-test
+          path: fixture-output/fixture-recovery-test/
+          if-no-files-found: error
+          retention-days: 1
+  verify:
+    needs: produce
+    strategy:
+      fail-fast: false
+      matrix:
+        downloader: [adopted, candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - if: matrix.downloader == 'adopted'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: fixture-*
+          path: incoming-fixtures
+          merge-multiple: false
+      - if: matrix.downloader == 'candidate'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: fixture-*
+          path: incoming-fixtures
+          merge-multiple: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/report-fixture"
+          "$RUNNER_TEMP/report-fixture/bin/pip" install -r reporting/requirements.txt
+          "$RUNNER_TEMP/report-fixture/bin/python" reporting/candidate_reporting_fixture.py verify incoming-fixtures
