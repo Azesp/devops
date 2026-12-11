@@ -274,6 +274,37 @@ jobs:
           "$RUNNER_TEMP/report-env/bin/pip" install -r reporting/requirements.txt
           read -r -a categories <<< "$EXPECTED"
           "$RUNNER_TEMP/report-env/bin/python" reporting/consolidate.py --input incoming --output consolidated --expected "${categories[@]}"
+      - name: Bundle validated report evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, zipfile
+          root = pathlib.Path("incoming").resolve()
+          out = pathlib.Path("consolidated")
+          summary = out / "summary.json"
+          if not summary.is_file():
+              raise SystemExit("Validated summary missing")
+          result = json.loads(summary.read_text())
+          files = [(summary, "summary.json"), (out / "index.html", "index.html")]
+          for report_path in sorted(root.rglob("report.json")):
+              report = json.loads(report_path.read_text())
+              if report not in result["reports"]:
+                  raise SystemExit("Unvalidated report")
+              files.append((report_path, "reports/" + report["category"] + "/report.json"))
+              for artifact in report["artifacts"]:
+                  target = (report_path.parent / artifact["path"]).resolve()
+                  if not target.is_relative_to(report_path.parent.resolve()) or not target.is_file():
+                      raise SystemExit("Invalid artifact path")
+                  files.append((target, "reports/" + report["category"] + "/" + artifact["path"]))
+          if len(files) > 1000 or sum(p.stat().st_size for p, _ in files) > 100_000_000:
+              raise SystemExit("Evidence bundle exceeds limits")
+          names = [name for _, name in files]
+          if len(names) != len(set(names)):
+              raise SystemExit("Duplicate bundle member")
+          with zipfile.ZipFile(out / "all-reports.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              for source, name in files:
+                  archive.write(source, name)
+          PY
       - name: Publish summary
         if: always()
         run: |
