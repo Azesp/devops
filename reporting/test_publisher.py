@@ -20,7 +20,7 @@ class PublisherTests(unittest.TestCase):
         report = dict(category="test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
         report.update(summary=dict(total=3, passed=2, failed=0, skipped=1, warnings=0), durationMs=1250)
         report["findings"] = [{"severity":"high","code":"EXAMPLE","message":"<unsafe> secret fixture"}]
-        report["artifacts"] = [{"type":"html","path":"index.html"}]
+        report["artifacts"] = [{"type":"html","path":"index.html"},{"type":"json","path":"customer-secret-fixture.json"}]
         if bad_counts:
             report["summary"]["passed"] = "<unsafe>"
         if failed:
@@ -75,7 +75,8 @@ class PublisherTests(unittest.TestCase):
         body = self.exercise(failed=True)[0][-1]
         self.assertIn("<details open>", body)
         self.assertIn("high: 1", body)
-        self.assertIn("HTML report", body)
+        self.assertIn("HTML report — `index.html`", body)
+        self.assertNotIn("customer-secret-fixture.json", body)
         self.assertNotIn("secret fixture", body)
         self.assertIn("<details>", self.exercise()[0][-1])
 
