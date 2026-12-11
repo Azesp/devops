@@ -63,6 +63,12 @@ class PublisherTests(unittest.TestCase):
         self.assertIn("POST",writes[0])
         self.assertIn("| test | PASS | 3 | 2 | 0 | 1 | 0 | 1.25s |",writes[0][-1])
 
+    def test_download_link(self):
+        self.assertIn("https://github.com/Azesp/example/actions/runs/123/artifacts/5", self.exercise()[0][-1])
+
+    def test_missing_downloads(self):
+        self.assertIn("No current-attempt report archives discovered", self.exercise(missing=True)[0][-1])
+
     def test_bad_counts(self):
         self.assertIn("INVALID OR MISSING",self.exercise(bad_counts=True)[0][-1])
 
