@@ -19,6 +19,8 @@ class PublisherTests(unittest.TestCase):
         pr = dict(state="open", head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
         report = dict(category="test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
         report.update(summary=dict(total=3, passed=2, failed=0, skipped=1, warnings=0), durationMs=1250)
+        report["findings"] = [{"severity":"high","code":"EXAMPLE","message":"<unsafe> secret fixture"}]
+        report["artifacts"] = [{"type":"html","path":"index.html"}]
         if bad_counts:
             report["summary"]["passed"] = "<unsafe>"
         if failed:
@@ -68,6 +70,14 @@ class PublisherTests(unittest.TestCase):
 
     def test_missing_downloads(self):
         self.assertIn("No current-attempt report archives discovered", self.exercise(missing=True)[0][-1])
+
+    def test_expandable_details(self):
+        body = self.exercise(failed=True)[0][-1]
+        self.assertIn("<details open>", body)
+        self.assertIn("high: 1", body)
+        self.assertIn("HTML report", body)
+        self.assertNotIn("secret fixture", body)
+        self.assertIn("<details>", self.exercise()[0][-1])
 
     def test_bad_counts(self):
         self.assertIn("INVALID OR MISSING",self.exercise(bad_counts=True)[0][-1])
