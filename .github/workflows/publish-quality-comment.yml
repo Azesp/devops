@@ -104,6 +104,23 @@ jobs:
                           raise ValueError("Invalid severity")
                       severity_counts[severity] += 1
                   lines = [f"<details{' open' if not gate else ''}>", f"<summary>{category} — {state.upper()}</summary>", "", f"Total: {counts['total']} · Passed: {counts['passed']} · Failed: {counts['failed']} · Skipped: {counts['skipped']} · Warnings: {counts['warnings']}", "", "Findings by severity: " + ", ".join(f"{s}: {n}" for s, n in severity_counts.items()), "", "Declared report files:"]
+                  if category == "build":
+                      diagnostic_codes = {}
+                      for finding in findings:
+                          code = finding.get("code", "")
+                          severity = finding.get("severity")
+                          if isinstance(code, str) and re.fullmatch(r"(?:CS|MSB|NU|NETSDK)[0-9]{3,6}", code) and severity in ("high", "medium"):
+                              key = (code, severity)
+                              diagnostic_codes[key] = diagnostic_codes.get(key, 0) + 1
+                      lines[-1:] = ["Build diagnostic codes:", ""]
+                      if diagnostic_codes:
+                          for (code, severity), count in sorted(diagnostic_codes.items())[:50]:
+                              lines.append(f"- `{code}` — {'error' if severity == 'high' else 'warning'}")
+                      else:
+                          lines.append("- No recognized diagnostic codes reported")
+                      if len(diagnostic_codes) > 50:
+                          lines.append("- Additional diagnostic codes in original report")
+                      lines.extend(["", "Declared report files:"])
                   for file in files[:20]:
                       kind = file["type"]
                       if kind not in ("json", "html", "trx", "junit", "sarif", "cobertura", "other"):
