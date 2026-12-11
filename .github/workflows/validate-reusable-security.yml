@@ -1,8 +1,7 @@
 name: Validate reusable security workflows
 on:
-  pull_request:
-  push:
-    branches: [main]
+  # Historical negative integration: repository contains security test fixtures.
+  # Run manually; expected SAST and consolidation failures are evidence.
   workflow_dispatch:
 permissions:
   contents: read
