@@ -31,7 +31,9 @@ jobs:
           grep -q '^10[.]' "$RUNNER_TEMP/build-sdk"
       - name: Restore
         id: restore
-        run: dotnet restore "$SOLUTION"
+        run: |
+          set -o pipefail
+          dotnet restore "$SOLUTION" 2>&1 | tee "$RUNNER_TEMP/restore-console.log"
       - name: Compile
         id: compile
         run: |
@@ -48,9 +50,10 @@ jobs:
           root = pathlib.Path(os.environ["RUNNER_TEMP"])
           out = root / "build-report"
           out.mkdir(exist_ok=True)
-          log = root / "build-console.log"
           diagnostics = set()
-          if log.exists():
+          for log in (root / "restore-console.log", root / "build-console.log"):
+              if not log.exists():
+                  continue
               for line in log.read_text(errors="replace").splitlines():
                   match = re.search(r": (error|warning) ([A-Z][A-Z0-9]{1,15}[0-9]{3,6}):", line)
                   if match:
@@ -71,7 +74,8 @@ jobs:
           duration = max(0,time.time_ns()//1000000-int(start.read_text())) if start.exists() else 0
           metrics = {"restore":outcomes[0],"compile":outcomes[1],"compilerErrors":errors,"compilerWarnings":warnings,"diagnosticCounts":counts}
           (out/"metrics.json").write_text(json.dumps(metrics,indent=2))
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet build","version":sdk.read_text().strip() if sdk.exists() else "unknown"},"category":"build","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":2,"passed":success,"failed":failed,"skipped":skipped,"warnings":warnings},"findings":[],"artifacts":[{"type":"json","path":"metrics.json"}],"qualityGate":{"passed":passed}}
+          findings = [{"code":code,"severity":"high" if severity=="error" else "medium","message":f"{severity} {code}: {count} diagnostic(s); inspect workflow log for source details."} for key,count in sorted(counts.items()) for severity,code in [key.split(":",1)]]
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet build","version":sdk.read_text().strip() if sdk.exists() else "unknown"},"category":"build","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":2,"passed":success,"failed":failed,"skipped":skipped,"warnings":warnings},"findings":findings,"artifacts":[{"type":"json","path":"metrics.json"}],"qualityGate":{"passed":passed}}
           (out/"report.json").write_text(json.dumps(report,indent=2))
           if not passed:
               raise SystemExit("Build gate failed")
