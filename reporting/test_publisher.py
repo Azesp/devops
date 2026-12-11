@@ -13,13 +13,15 @@ SOURCE = pathlib.Path(".github/workflows/publish-quality-comment.yml").read_text
 CODE = textwrap.dedent(SOURCE.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
 
 class PublisherTests(unittest.TestCase):
-    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False, bad_counts=False):
+    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False, bad_counts=False, build=False):
         repo = "Azesp/example"
         run = dict(id=123, name="Quality", status="completed", conclusion="success", run_attempt=1, head_sha="a"*40, pull_requests=[{"number": 7}], path=".github/workflows/quality.yml")
         pr = dict(state="open", head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
-        report = dict(category="test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
+        report = dict(category="build" if build else "test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
         report.update(summary=dict(total=3, passed=2, failed=0, skipped=1, warnings=0), durationMs=1250)
         report["findings"] = [{"severity":"high","code":"EXAMPLE","message":"<unsafe> secret fixture"}]
+        if build:
+            report["findings"] = [{"severity":"high","code":"CS1002","message":"private raw compiler text"},{"severity":"medium","code":"NU1903","message":"private restore text"},{"severity":"high","code":"<unsafe>","message":"malicious fixture"}]
         report["artifacts"] = [{"type":"html","path":"index.html"},{"type":"json","path":"customer-secret-fixture.json"}]
         if bad_counts:
             report["summary"]["passed"] = "<unsafe>"
@@ -50,7 +52,7 @@ class PublisherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             event = pathlib.Path(d)/"event.json"
             event.write_text(json.dumps({"workflow_run":run}))
-            env = dict(GITHUB_REPOSITORY=repo,GITHUB_EVENT_PATH=str(event),EXPECTED_WORKFLOW="Quality",EXPECTED_PATH=run["path"],EXPECTED_CATEGORIES="test")
+            env = dict(GITHUB_REPOSITORY=repo,GITHUB_EVENT_PATH=str(event),EXPECTED_WORKFLOW="Quality",EXPECTED_PATH=run["path"],EXPECTED_CATEGORIES="build" if build else "test")
             with patch.dict(os.environ,env), patch.object(subprocess,"check_output",side_effect=gh):
                 if stale or newer or wrong_path:
                     with self.assertRaises(SystemExit):
@@ -79,6 +81,16 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("customer-secret-fixture.json", body)
         self.assertNotIn("secret fixture", body)
         self.assertIn("<details>", self.exercise()[0][-1])
+
+    def test_build_codes(self):
+        body = self.exercise(build=True, failed=True)[0][-1]
+        self.assertIn("<details open>", body)
+        self.assertIn("`CS1002` — error", body)
+        self.assertIn("`NU1903` — warning", body)
+        self.assertNotIn("<unsafe>", body)
+        self.assertNotIn("private raw compiler text", body)
+        self.assertNotIn("private restore text", body)
+        self.assertNotIn("malicious fixture", body)
 
     def test_bad_counts(self):
         self.assertIn("INVALID OR MISSING",self.exercise(bad_counts=True)[0][-1])
