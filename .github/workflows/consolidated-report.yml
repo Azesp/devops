@@ -301,7 +301,9 @@ jobs:
           names = [name for _, name in files]
           if len(names) != len(set(names)):
               raise SystemExit("Duplicate bundle member")
-          with zipfile.ZipFile(out / "all-reports.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+          bundle = pathlib.Path("evidence-bundle")
+          bundle.mkdir(exist_ok=True)
+          with zipfile.ZipFile(bundle / "all-reports.zip", "w", zipfile.ZIP_DEFLATED) as archive:
               for source, name in files:
                   archive.write(source, name)
           PY
@@ -327,5 +329,12 @@ jobs:
         with:
           name: consolidated-quality-${{ github.run_attempt }}
           path: consolidated/
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: engineering-evidence-${{ github.run_attempt }}
+          path: evidence-bundle/all-reports.zip
           retention-days: 14
           if-no-files-found: error
