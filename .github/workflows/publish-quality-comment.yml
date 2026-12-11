@@ -110,7 +110,12 @@ jobs:
                           raise ValueError("Invalid artifact type")
                       # File names and finding messages may contain sensitive data.
                       # Publish format only until producer redaction is verified.
-                      lines.append(f"- {kind.upper()} report")
+                      path = file.get("path", "")
+                      # Restrict public filenames to known report names; arbitrary
+                      # producer paths may disclose customer or environment data.
+                      safe_names = {"index.html", "summary.json", "report.json", "metrics.json", "coverage.cobertura.xml", "license-compliance.json", "bom.json", "sbom.json", "test-results.trx", "junit-results.xml"}
+                      label = f" — `{path}`" if isinstance(path, str) and path in safe_names else ""
+                      lines.append(f"- {kind.upper()} report{label}")
                   if not files:
                       lines.append("- No files declared")
                   if len(files) > 20:
@@ -130,7 +135,8 @@ jobs:
           status = "PASS" if run["conclusion"] == "success" and valid else "FAIL"
           body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
           body += "\n| Category | Gate | Total | Passed | Failed | Skipped | Warnings | Duration |\n|---|---|---:|---:|---:|---:|---:|---:|\n" + "\n".join(rows) + "\n"
-          body += "\n### Execution details\n\n" + "\n".join(sections) + "\n"
+          detail_text = "\n".join(sections)
+          body += "\n### Execution details\n\n" + (detail_text if len(detail_text) <= 24000 else "Details exceed inline limit; download original reports.") + "\n"
           body += "\n### Downloadable execution reports\n\n"
           eligible = [a for a in inventory if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", a.get("name", "")) and a["name"].endswith("-" + str(run["run_attempt"])) and type(a.get("id")) is int and a["id"] > 0]
           for artifact in sorted(eligible, key=lambda a: (a["name"], a["id"]))[:100]:
