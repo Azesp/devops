@@ -1,0 +1,63 @@
+name: Validate pinned scanner fixtures
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+      SEMGREP: semgrep/semgrep@sha256:8a93e2e3652eb807cc884e8e7bb4ee81bde27fbe8f6e01ac344b918b0f5eed2b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare isolated synthetic fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/clean" "$RUNNER_TEMP/negative" "$RUNNER_TEMP/reports"
+          printf 'class Clean { public int Value => 1; }\n' > "$RUNNER_TEMP/clean/Clean.cs"
+          printf 'class Broken { object Value => HttpClientHandler.DangerousAcceptAnyServerCertificateValidator; }\n' > "$RUNNER_TEMP/negative/Broken.cs"
+          python3 - <<'PY'
+          import os, pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          token="ghp_"+"0123456789abcdefghijklmnopqrstuvwxyz"
+          (root/"negative"/"synthetic.txt").write_text("token = "+token+"\n")
+          PY
+          for fixture in clean negative; do
+            git -C "$RUNNER_TEMP/$fixture" init -q
+            git -C "$RUNNER_TEMP/$fixture" add .
+            git -C "$RUNNER_TEMP/$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
+          done
+          docker pull "$GITLEAKS"
+          docker pull "$SEMGREP"
+      - name: Execute clean and negative scanners
+        run: |
+          set -euo pipefail
+          for fixture in clean negative; do
+            rc=0
+            docker run --rm --network none --read-only --tmpfs /tmp -v "$RUNNER_TEMP/$fixture:/repo:ro" -v "$RUNNER_TEMP/reports:/reports" "$GITLEAKS" git /repo --redact=100 --report-format sarif --report-path "/reports/gitleaks-$fixture.sarif" --no-banner --exit-code 1 || rc=$?
+            if [[ "$fixture" == clean ]]; then test "$rc" -eq 0; else test "$rc" -eq 1; fi
+            docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp --env SEMGREP_SEND_METRICS=off -v "$RUNNER_TEMP/$fixture:/src:ro" -v "$GITHUB_WORKSPACE/security/rules:/rules:ro" -v "$RUNNER_TEMP/reports:/reports" -w /src "$SEMGREP" semgrep scan --config /rules/csharp.yml --metrics off --disable-version-check --sarif --output "/reports/semgrep-$fixture.sarif" .
+          done
+      - name: Assert scanner evidence
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"reports"
+          def results(name):
+              raw=(root/name).read_text()
+              assert "ghp_"+"0123456789abcdefghijklmnopqrstuvwxyz" not in raw
+              data=json.loads(raw)
+              assert data["runs"]
+              return [r for run in data["runs"] for r in run.get("results",[])]
+          assert not results("gitleaks-clean.sarif")
+          assert results("gitleaks-negative.sarif")
+          assert not results("semgrep-clean.sarif")
+          assert any(r["ruleId"].endswith("azesp-csharp-insecure-tls-validation") for r in results("semgrep-negative.sarif"))
+          print("Clean, detection and redaction assertions passed")
+          PY
