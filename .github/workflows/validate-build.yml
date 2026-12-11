@@ -34,5 +34,20 @@ jobs:
           assert r["tool"]["version"].startswith("10.")
           PY
 
+  verify-bundle:
+    needs: consolidate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: consolidated-quality-${{ github.run_attempt }}
+      - run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("all-reports.zip") as z:
+              assert z.testzip() is None
+              assert {"summary.json", "index.html", "reports/build/report.json", "reports/build/metrics.json"} <= set(z.namelist())
+          PY
+
   negative:
     uses: ./.github/workflows/validate-build-failure.yml
