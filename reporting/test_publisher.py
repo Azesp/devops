@@ -65,7 +65,7 @@ class PublisherTests(unittest.TestCase):
         writes=self.exercise()
         self.assertEqual(len(writes),1)
         self.assertIn("POST",writes[0])
-        self.assertIn("| test | PASS | 3 | 2 | 0 | 1 | 0 | 1.25s |",writes[0][-1])
+        self.assertIn("| test | 🟢 PASS | 3 | 2 | 0 | 1 | 0 | 1.25s |",writes[0][-1])
 
     def test_download_link(self):
         self.assertIn("https://github.com/Azesp/example/actions/runs/123/artifacts/5", self.exercise()[0][-1])
@@ -81,6 +81,10 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("customer-secret-fixture.json", body)
         self.assertNotIn("secret fixture", body)
         self.assertIn("<details>", self.exercise()[0][-1])
+        self.assertIn("Quality gate: 🟢 PASS", self.exercise()[0][-1])
+        self.assertIn("🟢 PASSED</summary>", self.exercise()[0][-1])
+        self.assertIn("Quality gate: 🔴 FAIL", self.exercise(failed=True)[0][-1])
+        self.assertIn("🔴 FAILED</summary>", self.exercise(failed=True)[0][-1])
 
     def test_build_codes(self):
         body = self.exercise(build=True, failed=True)[0][-1]
@@ -111,7 +115,7 @@ class PublisherTests(unittest.TestCase):
         self.assertIn("INVALID OR MISSING",self.exercise(duplicate=True)[0][-1])
 
     def test_failed_gate(self):
-        self.assertIn("| test | FAIL |",self.exercise(failed=True)[0][-1])
+        self.assertIn("| test | 🔴 FAIL |",self.exercise(failed=True)[0][-1])
 
     def test_newer_comment(self):
         self.assertEqual(self.exercise(existing=True,newer=True),[])

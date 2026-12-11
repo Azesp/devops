@@ -103,7 +103,7 @@ jobs:
                       if severity not in severity_counts:
                           raise ValueError("Invalid severity")
                       severity_counts[severity] += 1
-                  lines = [f"<details{' open' if not gate else ''}>", f"<summary>{category} — {state.upper()}</summary>", "", f"Total: {counts['total']} · Passed: {counts['passed']} · Failed: {counts['failed']} · Skipped: {counts['skipped']} · Warnings: {counts['warnings']}", "", "Findings by severity: " + ", ".join(f"{s}: {n}" for s, n in severity_counts.items()), "", "Declared report files:"]
+                  lines = [f"<details{' open' if not gate else ''}>", f"<summary>{category} — {'🟢' if gate else '🔴'} {state.upper()}</summary>", "", f"Total: {counts['total']} · Passed: {counts['passed']} · Failed: {counts['failed']} · Skipped: {counts['skipped']} · Warnings: {counts['warnings']}", "", "Findings by severity: " + ", ".join(f"{s}: {n}" for s, n in severity_counts.items()), "", "Declared report files:"]
                   if category == "build":
                       diagnostic_codes = {}
                       for finding in findings:
@@ -144,12 +144,12 @@ jobs:
               missing = sorted(set(expected) - reports.keys())
               if summary["missing"] != missing or summary["passed"] != (not missing and all(reports.values())):
                   raise ValueError("Inconsistent summary")
-              rows = [f"| {category} | " + ("PASS" if reports.get(category) else "FAIL" if category in reports else "MISSING") + " | " + details.get(category, "— | — | — | — | — | —") + " |" for category in expected]
+              rows = [f"| {category} | " + ("🟢 PASS" if reports.get(category) else "🔴 FAIL" if category in reports else "🟡 MISSING") + " | " + details.get(category, "— | — | — | — | — | —") + " |" for category in expected]
               valid = summary["passed"]
               sections = [report_sections[k] for k in expected if k in report_sections]
           except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
-              rows = ["| Consolidated evidence | INVALID OR MISSING | — | — | — | — | — | — |"]
-          status = "PASS" if run["conclusion"] == "success" and valid else "FAIL"
+              rows = ["| Consolidated evidence | 🔴 INVALID OR MISSING | — | — | — | — | — | — |"]
+          status = "🟢 PASS" if run["conclusion"] == "success" and valid else "🔴 FAIL"
           body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
           body += "\n| Category | Gate | Total | Passed | Failed | Skipped | Warnings | Duration |\n|---|---|---:|---:|---:|---:|---:|---:|\n" + "\n".join(rows) + "\n"
           detail_text = "\n".join(sections)
