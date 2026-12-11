@@ -23,9 +23,10 @@ jobs:
           printf 'class Clean { public int Value => 1; }\n' > "$RUNNER_TEMP/clean/Clean.cs"
           printf 'class Broken { object Value => HttpClientHandler.DangerousAcceptAnyServerCertificateValidator; }\n' > "$RUNNER_TEMP/negative/Broken.cs"
           python3 - <<'PY'
-          import os, pathlib
+          import os, pathlib, secrets, string
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
-          token="ghp_"+"0123456789abcdefghijklmnopqrstuvwxyz"
+          token="ghp_"+"".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(36))
+          (root/"synthetic-marker").write_text(token)
           (root/"negative"/"synthetic.txt").write_text("token = "+token+"\n")
           PY
           for fixture in clean negative; do
@@ -51,7 +52,7 @@ jobs:
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"reports"
           def results(name):
               raw=(root/name).read_text()
-              assert "ghp_"+"0123456789abcdefghijklmnopqrstuvwxyz" not in raw
+              assert (root.parent/"synthetic-marker").read_text() not in raw
               data=json.loads(raw)
               assert data["runs"]
               return [r for run in data["runs"] for r in run.get("results",[])]
