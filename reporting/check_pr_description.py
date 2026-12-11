@@ -20,10 +20,10 @@ def validate(body):
         errors.append("Missing linked issue")
     for heading, checks in [("Author checklist", AUTHOR_CHECKS), ("Reviewer checklist", REVIEWER_CHECKS)]:
         for check in checks:
-            pattern = r"(?m)^- (?:\\[[ xX]\\] " + re.escape(check) + r"|\\[N/A\\] " + re.escape(check) + r" — \\S[^\\n]*)\\s*$"
+            pattern = r"(?m)^- (?:\[[ xX]\] " + re.escape(check) + r"|\[N/A\] " + re.escape(check) + r" — \S[^\n]*)\s*$"
             if not re.search(pattern, sections[heading]):
                 errors.append("Missing checklist item: " + check)
-    if not re.search(r"(?im)^Decision: (pending|approved|changes requested|blocked)\\s*$", sections["Reviewer decision"]):
+    if not re.search(r"(?im)^Decision: (pending|approved|changes requested|blocked)\s*$", sections["Reviewer decision"]):
         errors.append("Missing reviewer decision")
     return errors
 
