@@ -12,3 +12,6 @@ For [#72](https://github.com/Azesp/devops/issues/72), independently rerun the [p
 Run `python3 -B -m unittest discover -s reporting -p test_pr_description.py` and inspect the read-only PR event run. Confirm automation and legacy prefix handling. No caller rollout, identity inference or required status changes are included.
 
 For #74 re-review compare the event fixtures with Templates #35, including bare prefixes, trailing slashes and codex-tools. No reusable caller change is needed for this test.
+
+## Independent review for #20
+Run the [producer cases](docs/PRODUCER-FIXTURES.md) and confirm how muted failures, pending rebases, drift, overrides, cancellations and rollback should affect required gates. Verify sentinel exclusion from JSON and HTML. Keep #20 open for actual tool formats, artifacts and adapters. No production wiring or database execution is authorized by this fixture.

@@ -12,3 +12,6 @@ The [setup-dotnet preflight](security/setup_dotnet/README.md) exercises the scop
 The reusable event validator checks the head branch alongside the canonical description. Existing callers remain on their reviewed refs. [#73](https://github.com/Azesp/devops/pull/73) merged with isolated preflight scope only.
 
 #74 regression coverage now rejects all seven bare development prefixes and preserves lookalike legacy names, matching the generated library workflow.
+
+## Synthetic producer contracts (#20)
+[API and database fixtures](docs/PRODUCER-FIXTURES.md) exercise required outcomes and field filtering with the existing reporting stack. These cases propose semantics for review. No production adapter or workflow pin changed.
