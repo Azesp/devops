@@ -1,0 +1,30 @@
+name: Validate setup-dotnet policy
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'security/setup_dotnet/**'
+      - '.github/workflows/validate-setup-dotnet-policy.yml'
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exercise policy boundaries
+        run: python3 -m unittest discover -s security/setup_dotnet -v
+      - name: Inspect upstream without running either entry point
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: actions/setup-dotnet
+          ref: 0f4a354dd5547a28c70b7853dbd95d5b67886e73
+          path: upstream
+          persist-credentials: false
+      - name: Verify isolated candidate and refresh advisories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I security/setup_dotnet/check.py

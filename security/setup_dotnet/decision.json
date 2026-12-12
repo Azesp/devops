@@ -1,0 +1,36 @@
+{
+  "owner": "Vikas",
+  "reviewer": "ChatGPT (independent replay only)",
+  "decision": "https://github.com/Azesp/azesp-governance/issues/90#issuecomment-7644988721",
+  "expiry_confirmation": "https://github.com/Azesp/azesp-governance/issues/90#issuecomment-7645017538",
+  "replay": "https://github.com/Azesp/azesp-governance/actions/runs/48933079762/job/150502232324",
+  "approved": "2026-12-12T00:00:00Z",
+  "expires": "2027-03-12T00:00:00Z",
+  "repository": "Azesp/devops",
+  "workflow": ".github/workflows/validate-setup-dotnet-policy.yml",
+  "workflow_sha256": "8e50a2fdb01a9c011db65a43aa4332bcdc7b6eb5a847aee8a69f396a15725758",
+  "job": "fixture",
+  "purpose": "isolated development CI",
+  "product_outputs": [],
+  "action": "actions/setup-dotnet",
+  "version": "v6.1.0",
+  "commit": "0f4a354dd5547a28c70b7853dbd95d5b67886e73",
+  "inputs": {
+    "dotnet-version": "10.0.x"
+  },
+  "runner": "ubuntu-24.04",
+  "architecture": "X64",
+  "runtime": "node24",
+  "inventory_sha256": "7cca13fffa8b8dd7eec4b79d978ef78bfddf218c41e809e73274dd95c30b9418",
+  "manifest_sha256": "f96e17d6995b2b2e6d9acc1153827218caea2b3d207dec0b75f70c45fd0d4f0c",
+  "entry_points": {
+    "dist/cache-save/index.js": "8dd4d116044afccdfcc839563522877bbef0326b5d671ab460be31fa2c10958f",
+    "dist/setup/index.js": "2a0f0ef9ee6b14d9244cde67468e7a00dc85f108398266c7afdcbe43e9ab0e07"
+  },
+  "exceptions": {
+    "A02": "@nodable/entities npm 3.0.0 vs source 2.2.0",
+    "A03": "39 of 59 without reported attestations",
+    "A04": "Three medium and one low, exact IDs and severities in inventory.tsv",
+    "A05": "Internal tooling only. Preserve all notices and composite terms."
+  }
+}
