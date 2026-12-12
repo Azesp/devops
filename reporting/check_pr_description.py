@@ -27,10 +27,31 @@ def validate(body):
         errors.append("Missing reviewer decision")
     return errors
 
+DEVELOPMENT_PREFIXES = {"codex", "chatgpt", "kiro", "opencode", "feature", "fix", "hotfix"}
+
+
+def validate_event(event):
+    """Check format only. Branch names do not authenticate writers or approve work."""
+    pr = event.get("pull_request")
+    if not isinstance(pr, dict):
+        return ["Missing pull request"]
+    errors = validate(pr.get("body"))
+    head = pr.get("head")
+    branch = head.get("ref") if isinstance(head, dict) else None
+    if not isinstance(branch, str) or not branch.strip():
+        errors.append("Missing pull request head branch")
+    else:
+        prefix, _, suffix = branch.partition("/")
+        if prefix in DEVELOPMENT_PREFIXES and not re.fullmatch(
+                r"[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*", suffix):
+            errors.append("Expected development branch prefix/<positive-local-issue>-<lowercase-slug>")
+    return errors
+
+
 if __name__ == "__main__":
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
         event = json.load(f)
-    errors = validate(event.get("pull_request", {}).get("body"))
+    errors = validate_event(event)
     for error in errors:
         print(error)
     sys.exit(bool(errors))

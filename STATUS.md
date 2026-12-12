@@ -7,3 +7,8 @@ The isolated candidate workflow exercises the real report schema, consolidator, 
 
 ## [DevOps #72](https://github.com/Azesp/devops/issues/72)
 The [setup-dotnet preflight](security/setup_dotnet/README.md) exercises the scoped owner exception in isolation. Production workflows retain their existing pins. Review exact-head CI before acceptance.
+
+## PR compliance (#58)
+The reusable event validator checks the head branch alongside the canonical description. Existing callers remain on their reviewed refs. [#73](https://github.com/Azesp/devops/pull/73) merged with isolated preflight scope only.
+
+#74 regression coverage now rejects all seven bare development prefixes and preserves lookalike legacy names, matching the generated library workflow.
