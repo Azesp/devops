@@ -10,3 +10,5 @@ The [setup-dotnet preflight](security/setup_dotnet/README.md) exercises the scop
 
 ## PR compliance (#58)
 The reusable event validator checks the head branch alongside the canonical description. Existing callers remain on their reviewed refs. [#73](https://github.com/Azesp/devops/pull/73) merged with isolated preflight scope only.
+
+#74 regression coverage now rejects all seven bare development prefixes and preserves lookalike legacy names, matching the generated library workflow.

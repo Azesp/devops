@@ -39,19 +39,20 @@ class EventTests(unittest.TestCase):
     def test_development_branches(self):
         for prefix in ("codex", "chatgpt", "kiro", "opencode", "feature", "fix", "hotfix"):
             with self.subTest(prefix=prefix):
-                self.assertEqual(self.check(prefix + "/58-check-2"), [])
-                for suffix in ("", "0-test", "01-test", "1-Upper", "2-x--y", "4-b/c", "3-x_"):
+                self.assertTrue(self.check(prefix))
+                self.assertEqual(self.check(prefix + "/31-check-template"), [])
+                for suffix in ("", "0-zero", "01-leading", "31-Bad", "31-two--parts", "31-x/y", "31-x_"):
                     self.assertTrue(self.check(prefix + "/" + suffix))
 
     def test_automation_and_legacy(self):
         for branch in ("dependabot/nuget/Some.Package-1.2", "test/72-setup-dotnet-enforcement",
-                       "docs/focused-branch-policy"):
+                       "docs/legacy", "codex-tools"):
             self.assertEqual(self.check(branch), [])
 
     def test_missing_context_and_multiple_errors(self):
         for event in ({}, {"pull_request": {"body": valid()}}):
             self.assertTrue(validate_event(event))
-        for branch in (None, "", 123, "codex", "codex/1-$(id)"):
+        for branch in (None, "", 123, "codex/1-$(id)"):
             self.assertTrue(self.check(branch))
         errors = validate_event({"pull_request": {"body": "", "head": {"ref": "fix/bad"}}})
         self.assertEqual(len(errors), 2)
