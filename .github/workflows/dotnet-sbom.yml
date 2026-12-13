@@ -60,8 +60,12 @@ jobs:
         run: |
           result=0
           python3 .azesp-contract/reporting/check_licenses.py "$RUNNER_TEMP/sbom/bom.json" .azesp-contract/reporting/license-policy.json "$RUNNER_TEMP/sbom/license-compliance.json" || result=$?
-          if [[ "$GITHUB_REPOSITORY" == "Azesp/factory-sandbox" ]]; then
-            python3 -I -B .azesp-contract/reporting/providers/verify.py || result=1
+          if [[ -z "${GITHUB_REPOSITORY:-}" || -z "${SOLUTION:-}" ]]; then
+            if [[ "$result" == 0 ]]; then result=1; fi
+          elif [[ "${GITHUB_REPOSITORY,,}" == "azesp/factory-sandbox" ]]; then
+            python3 -I -B .azesp-contract/reporting/providers/verify.py "$RUNNER_TEMP/sbom/bom.json" || {
+              if [[ "$result" == 0 ]]; then result=1; fi
+            }
           fi
           exit "$result"
       - name: Publish inventory

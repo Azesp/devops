@@ -32,3 +32,5 @@ The reusable build and build-test workflows default to the existing project, SLN
 Codex interactive, issue #76. Reject unsupported SLNX attributes, nested projects, folder nesting and configuration overrides. Retain explicit Debug and Release Any CPU mappings in SLN and SDK defaults in SLNX. The manual workflow defaults to test-report.slnx with paired validation off. CI reads both dispatch defaults and exercises that solution. Standard positive callers explicitly opt in. Canonical sources live in Azesp/azesp-governance under scripts/library-solutions. Run python3 scripts/check-solution-copies.py /path/to/sibling-checkouts from governance to detect drift.
 
 #78 implements the pending provider evidence gate. Follow docs/provider-suitability.md and Governance #194. No consumer adoption or container execution. Dispatch metadata only after independent review on protected main.
+
+#78 follow-up tests the reusable license step, bounded config redirects and canonical snapshot parity. See docs/provider-suitability.md. Both provider decisions remain pending. No metadata dispatch before protected-main merge.

@@ -2,7 +2,6 @@
 import json
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 
 
 def unique(pairs):
@@ -28,8 +27,7 @@ def validate(data):
         require(scope[flag] is False, flag)
     require(data["runner"] == "protected-main/ephemeral-github-hosted/no-secrets/metadata-only", "runner")
     require(data["recommendation"] == "https://github.com/Azesp/azesp-governance/issues/194", "recommendation")
-    deadline = datetime.strptime(data["revalidateBy"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    require(datetime.now(timezone.utc) < deadline, "expired")
+    deadline(data)
     expected = {
         "Npgsql": ("9.0.4", "PostgreSql", "expression:PostgreSQL",
                    "https://github.com/npgsql/npgsql/blob/v9.0.4/LICENSE",
@@ -56,3 +54,16 @@ def validate(data):
         require(re.fullmatch("sha256:[0-9a-f]{64}", image["platformDigest"]), "digest")
         require(image["status"] == "denied" and all(image[k] is None for k in
                 ("termsEvidence", "provenance", "scanTimestamp", "scanEvidence")), "image clearance")
+
+
+def deadline(data):
+    stamp = data["revalidateBy"]
+    require(isinstance(stamp, str) and re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp), "UTC timestamp")
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def fresh(data, now):
+    """Freshness is necessary but never sufficient for approval."""
+    require(now.tzinfo is timezone.utc, "explicit UTC clock")
+    return now < deadline(data)

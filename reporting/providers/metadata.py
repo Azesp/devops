@@ -3,11 +3,13 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit
+from datetime import datetime, timezone
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify import REGISTRY, load_registry, require
+from verify import eligible_time, REGISTRY, load_registry, require
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -15,11 +17,39 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+CONFIG = "00ba1b9b25cb254d31590c6fbd3ba6368780a1a1e245bc923e4ff1593619ddcd"
+ORIGIN = "https://mcr.microsoft.com/v2/mssql/server/blobs/sha256:" + CONFIG
+CDN = "centralus.data.mcr.microsoft.com"
+LIMIT = 2097152
+
+
 def get(url, accept="application/json"):
-    with build_opener(NoRedirect).open(Request(url, headers={"Accept": accept}), timeout=20) as response:
-        raw = response.read(2097153)
-        require(len(raw) <= 2097152, "metadata size")
-        return raw
+    # No cookie jar, credentials or inherited request headers. Only this config may redirect.
+    config = url == ORIGIN
+    visited = set()
+    for hop in range(3):
+        require(url not in visited, "redirect loop")
+        visited.add(url)
+        try:
+            response = build_opener(NoRedirect).open(Request(url, headers={"Accept": accept}), timeout=20)
+        except HTTPError as error:
+            with error:
+                require(config and error.code in (307, 308) and hop < 2, f"HTTP {error.code}")
+                target = error.headers["Location"]
+                require(target and not any(ord(c) <= 32 or ord(c) >= 127 for c in target), "redirect")
+                dest = urlsplit(target)
+                require(dest.scheme == "https" and dest.netloc in (CDN, CDN + ":443")
+                        and not dest.fragment and "%" not in dest.path and chr(92) not in dest.path
+                        and ".." not in dest.path.split("/")
+                        and dest.path.endswith("/docker/registry/v2/blobs/sha256/00/" + CONFIG + "/data"),
+                        "redirect destination")
+                url = target
+                continue
+        with response:
+            raw = response.read(LIMIT + 1)
+            require(len(raw) <= LIMIT, "metadata size")
+            return raw
+    raise ValueError("redirect limit")
 
 
 def postgres(image):
@@ -34,9 +64,9 @@ def sql(image):
     raw = get(image["source"], "application/vnd.docker.distribution.manifest.v2+json")
     require("sha256:" + hashlib.sha256(raw).hexdigest() == image["platformDigest"], "SQL manifest")
     config = json.loads(raw)["config"]["digest"]
-    require(config == "sha256:00ba1b9b25cb254d31590c6fbd3ba6368780a1a1e245bc923e4ff1593619ddcd", "config")
+    require(config == "sha256:" + CONFIG, "config")
     print("MCR manifest matched", image["platformDigest"])
-    raw = get("https://mcr.microsoft.com/v2/mssql/server/blobs/" + config)
+    raw = get(ORIGIN)
     require("sha256:" + hashlib.sha256(raw).hexdigest() == config, "config hash")
     data = json.loads(raw)
     require((data["os"], data["architecture"]) == ("linux", "amd64"), "SQL platform")
@@ -44,7 +74,9 @@ def sql(image):
 
 
 if __name__ == "__main__":
-    rows = load_registry(REGISTRY.read_bytes())["providers"]
+    registry = load_registry(REGISTRY.read_bytes())
+    eligible_time(registry, datetime.now(timezone.utc))
+    rows = registry["providers"]
     checks = {"Npgsql": postgres, "Microsoft.Data.SqlClient.SNI.runtime": sql}
     failed = False
     for row in rows:

@@ -1,3 +1,4 @@
+from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import unittest
@@ -5,7 +6,9 @@ from unittest.mock import patch
 
 import metadata
 import verify
-from schema import unique, validate
+from schema import unique, validate, deadline
+
+NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
 
 
 class ProviderTests(unittest.TestCase):
@@ -38,13 +41,25 @@ class ProviderTests(unittest.TestCase):
                 validate(data)
 
     def test_expiry(self):
-        self.data["revalidateBy"] = "2000-01-01T00:00:00Z"
-        with self.assertRaisesRegex(ValueError, "expired"):
-            validate(self.data)
+        end = deadline(self.data)
+        verify.eligible_time(self.data, end - timedelta(microseconds=1))
+        for now in (end, end + timedelta(seconds=1)):
+            with self.assertRaisesRegex(ValueError, "expired"):
+                verify.eligible_time(self.data, now)
+
+    def test_snapshot(self):
+        manifest = (verify.BASE / "source.json").read_bytes()
+        schema = (verify.BASE / "schema.py").read_bytes()
+        with self.assertRaises(ValueError):
+            verify.snapshot(manifest, schema + b" ", self.raw)
+        with patch.object(verify, "REVISION", "0" * 40), self.assertRaises(ValueError):
+            verify.snapshot(manifest, schema, self.raw)
+        with self.assertRaises(ValueError):
+            verify.snapshot(manifest + b" ", schema, self.raw)
 
     def test_wrong_caller(self):
         with self.assertRaisesRegex(ValueError, "caller"):
-            verify.inspect(self.data, Path(), Path(), "Azesp/other", "Azesp.FactorySandbox.sln")
+            verify.inspect(self.data, Path(), Path(), "Azesp/other", "Azesp.FactorySandbox.sln", NOW)
 
     def test_archive(self):
         row = self.data["providers"][0]
@@ -101,7 +116,7 @@ class ProviderTests(unittest.TestCase):
                 row["termsSha256"] = hashlib.sha256(notice.read_bytes()).hexdigest()
 
             def run():
-                return verify.inspect(self.data, root, root, "Azesp/factory-sandbox", "Azesp.FactorySandbox.sln")
+                return verify.inspect(self.data, root, root, "Azesp/factory-sandbox", "Azesp.FactorySandbox.sln", NOW)
 
             self.assertEqual(run(), ["Npgsql/9.0.4: pending", "Microsoft.Data.SqlClient.SNI.runtime/6.0.2: pending"])
             notice.write_bytes(b"changed")
@@ -114,3 +129,95 @@ class ProviderTests(unittest.TestCase):
             project.write_text(project.read_text().replace("false", "true"))
             with self.assertRaisesRegex(ValueError, "IsPackable"):
                 run()
+
+class RedirectTests(unittest.TestCase):
+    target = ("https://" + metadata.CDN + "/prefix/docker/registry/v2/blobs/sha256/00/"
+              + metadata.CONFIG + "/data")
+
+    def fetch(self, locations, raw=b"{}"):
+        from io import BytesIO
+        redirects = [metadata.HTTPError(metadata.ORIGIN, 307, "", {"Location": location}, BytesIO())
+                     for location in locations]
+        with patch.object(metadata, "build_opener") as builder:
+            send = builder.return_value.open
+            send.side_effect = redirects + [BytesIO(raw)]
+            result = metadata.get(metadata.ORIGIN)
+            for call in send.call_args_list:
+                self.assertEqual(call.args[0].header_items(), [("Accept", "application/json")])
+            return result
+
+    def test_allowed(self):
+        self.assertEqual(self.fetch([self.target, self.target + "?next=1"]), b"{}")
+
+    def test_forbidden(self):
+        for url in (self.target.replace("https:", "http:"), self.target + "/layer",
+                    self.target.replace(metadata.CDN, "other.example"),
+                    self.target.replace(metadata.CDN, "user@" + metadata.CDN),
+                    self.target.replace(metadata.CDN, metadata.CDN + ":8080")):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.fetch([url])
+
+    def test_loop_and_limit(self):
+        with self.assertRaisesRegex(ValueError, "loop"):
+            self.fetch([self.target] * 2)
+        with self.assertRaises(ValueError):
+            self.fetch([self.target + "?n=" + str(i) for i in range(3)])
+
+    def test_oversize(self):
+        with self.assertRaisesRegex(ValueError, "size"):
+            self.fetch([self.target], b"x" * (metadata.LIMIT + 1))
+
+    def test_wrong_config_hash(self):
+        import hashlib
+        manifest = json.dumps({"config": {"digest": "sha256:" + metadata.CONFIG}}).encode()
+        image = dict(source="fixture", platformDigest="sha256:" + hashlib.sha256(manifest).hexdigest())
+        with patch.object(metadata, "get", side_effect=[manifest, b"wrong"]):
+            with self.assertRaisesRegex(ValueError, "config hash"):
+                metadata.sql(image)
+
+class WorkflowTests(unittest.TestCase):
+    def exercise(self, solution, components, repository="Azesp/factory-sandbox"):
+        import os
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from textwrap import dedent
+        root = verify.BASE.parents[1]
+        workflow = (root / ".github/workflows/dotnet-sbom.yml").read_text()
+        self.assertIn("    env:\n      SOLUTION: ${{ inputs.solution }}", workflow)
+        script = dedent(workflow.split("id: licenses\n        run: |\n")[1].split("      - name:")[0])
+        with TemporaryDirectory() as directory:
+            temp = Path(directory)
+            (temp / ".azesp-contract").symlink_to(root)
+            (temp / "sbom").mkdir()
+            (temp / "sbom/bom.json").write_text(json.dumps(
+                {"bomFormat": "CycloneDX", "components": components}))
+            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": directory, "PYTHONDONTWRITEBYTECODE": "1"}
+            if repository is not None:
+                env["GITHUB_REPOSITORY"] = repository
+            if solution is not None:
+                env["SOLUTION"] = solution
+            run = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=temp,
+                                 env=env, capture_output=True, text=True)
+            report = json.loads((temp / "sbom/license-compliance.json").read_bytes())
+            return run.returncode, report["passed"], run.stderr
+
+    def test_solutions_and_missing_inputs(self):
+        for solution in ("Azesp.FactorySandbox.sln", "./Azesp.FactorySandbox.slnx"):
+            code, passed, error = self.exercise(solution, [])
+            self.assertEqual((code, passed), (1, True))
+            self.assertTrue("csproj" in error or "expired" in error, error)
+        for repo, solution in (("Azesp/factory-sandbox", None), (None, "other.sln")):
+            self.assertEqual(self.exercise(solution, [], repo)[:2], (1, True))
+
+    def test_alternate_graph(self):
+        packages = [{"name": "Npgsql", "licenses": [{"license": {"id": "MIT"}}]}]
+        nested = [{"name": "parent", "licenses": [{"expression": "MIT"}], "components": packages}]
+        self.assertEqual(self.exercise("alternate.sln", nested)[:2], (1, True))
+        self.assertEqual(self.exercise("unrelated.sln", [])[:2], (0, True))
+        self.assertEqual(self.exercise("alternate.sln", nested, "Azesp/other")[:2], (0, True))
+        self.assertEqual(self.exercise("tests/Azesp.SqlServer.Tests/Azesp.SqlServer.Tests.csproj", [])[:2],
+                         (1, True))
+
+    def test_spdx_failure_preserved(self):
+        for name in ("Npgsql", "other"):
+            self.assertEqual(self.exercise("other.sln", [{"name": name}])[:2], (1, False))

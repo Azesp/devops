@@ -1,4 +1,5 @@
 """Additional denial gate. No v1 decision can override SPDX findings."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -7,19 +8,39 @@ import sys
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from schema import require, unique, validate
+BASE = Path(__file__).resolve().parent
+REGISTRY = BASE / "registry.json"
+REVISION = "4c92134c1ded86d15b438596df80ca383d06144b"
+MANIFEST_SHA256 = "c7ba55c73bcff4557f6bf2f6fcf0458cb36e03b2e0086fd24c86dbe3f330e9c8"
 
-# Azesp/azesp-governance@16113d45b5fed392b6958ea1b4860566575e895c
-REGISTRY = Path(__file__).with_name("registry.json")
-SHA256 = "3406a0c5850b3eccc6885257a6fa349234c294d6882b6fe7fdf79eaa50414349"
+
+def snapshot(raw, schema, registry):
+    if hashlib.sha256(raw).hexdigest() != MANIFEST_SHA256:
+        raise ValueError("Unreviewed source manifest")
+    expected = {"revision": REVISION, "schema.py": hashlib.sha256(schema).hexdigest(),
+                "registry.json": hashlib.sha256(registry).hexdigest()}
+    if json.loads(raw) != expected:
+        raise ValueError("Source revision or snapshot mismatch")
+
+
+def check_snapshot(raw):
+    snapshot((BASE / "source.json").read_bytes(), (BASE / "schema.py").read_bytes(), raw)
+
+
+check_snapshot(REGISTRY.read_bytes())
+sys.path.insert(0, str(BASE))
+from schema import fresh, require, unique, validate
 
 
 def load_registry(raw):
-    require(hashlib.sha256(raw).hexdigest() == SHA256, "unreviewed snapshot")
+    check_snapshot(raw)
     data = json.loads(raw, object_pairs_hook=unique)
     validate(data)
     return data
+
+
+def eligible_time(data, now):
+    require(fresh(data, now), "expired")
 
 
 def match(row, name, version, archive, notice):
@@ -35,10 +56,11 @@ def match(row, name, version, archive, notice):
         require(hashlib.sha256(terms).hexdigest() == row["termsSha256"], "notice")
 
 
-def inspect(data, root, cache, repository, solution):
+def inspect(data, root, cache, repository, solution, now):
     validate(data)
+    eligible_time(data, now)
     scope = data["scope"]
-    require(repository == scope["repository"] and solution == scope["solution"], "caller")
+    require(repository == scope["repository"] and solution in (scope["solution"], scope["solution"] + "x"), "caller")
     blocked = []
     for row in data["providers"]:
         project = root / row["project"]
@@ -61,8 +83,36 @@ def inspect(data, root, cache, repository, solution):
     return blocked
 
 
-if __name__ == "__main__":
+def relevant(components):
+    names = {"npgsql", "microsoft.data.sqlclient", "microsoft.data.sqlclient.sni.runtime",
+             "testcontainers.mssql", "testcontainers.postgresql"}
+    for component in components:
+        name = component["name"].casefold()
+        package = component.get("purl", "").casefold().split("@")[0].split("/")[-1]
+        if name in names or package in names or relevant(component.get("components", [])):
+            return True
+    return False
+
+
+def main():
+    repository = os.environ["GITHUB_REPOSITORY"]
+    solution = os.environ["SOLUTION"].strip()
+    require(repository and solution, "caller")
+    if repository.casefold() != "azesp/factory-sandbox":
+        return
+    solution = str(Path(solution))
+    if solution not in ("Azesp.FactorySandbox.sln", "Azesp.FactorySandbox.slnx"):
+        report = json.loads(Path(sys.argv[1]).read_bytes(), object_pairs_hook=unique)
+        require(report["bomFormat"] == "CycloneDX" and isinstance(report["components"], list), "inventory")
+        projects = {"Azesp.SqlServer.Tests.csproj", "Azesp.PostgreSql.Tests.csproj"}
+        require(Path(solution).name not in projects and not relevant(report["components"]),
+                "unsupported provider graph")
+        return
     registry = load_registry(REGISTRY.read_bytes())
     cache = Path(os.environ.get("NUGET_PACKAGES") or Path.home() / ".nuget/packages")
-    denied = inspect(registry, Path.cwd(), cache, os.environ["GITHUB_REPOSITORY"], os.environ["SOLUTION"])
+    denied = inspect(registry, Path.cwd(), cache, repository, solution, datetime.now(timezone.utc))
     sys.exit("Provider clearance required: " + ", ".join(denied))
+
+
+if __name__ == "__main__":
+    main()
