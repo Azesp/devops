@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="coverage-smoke/CoverageSmoke.csproj" />
+  <Project Path="smoke/Smoke.csproj" />
+  <Project Path="smoke-package/SmokePackage.csproj" />
+  <Project Path="test-report-integration/Integration.csproj" />
+  <Project Path="test-report-smoke/TestReportSmoke.csproj" />
+</Solution>

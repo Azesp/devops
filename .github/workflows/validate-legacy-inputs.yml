@@ -1,0 +1,22 @@
+name: Legacy reusable workflow contracts
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  project-build:
+    uses: ./.github/workflows/dotnet-build.yml
+    with:
+      solution: smoke/Smoke.csproj
+  legacy-slnx:
+    uses: ./.github/workflows/dotnet-build-test.yml
+    with:
+      solution: test-report.slnx
+      artifact-name: legacy-slnx
+  project-test:
+    uses: ./.github/workflows/dotnet-build-test.yml
+    with:
+      solution: test-report-smoke/TestReportSmoke.csproj
+      artifact-name: legacy-project

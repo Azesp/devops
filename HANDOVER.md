@@ -15,3 +15,18 @@ For #74 re-review compare the event fixtures with Templates #35, including bare 
 
 ## Independent review for #20
 Run the [producer cases](docs/PRODUCER-FIXTURES.md) and confirm how muted failures, pending rebases, drift, overrides, cancellations and rollback should affect required gates. Verify sentinel exclusion from JSON and HTML. Keep #20 open for actual tool formats, artifacts and adapters. No production wiring or database execution is authorized by this fixture.
+
+## Solution rollout (#76)
+Codex interactive, owner-directed via Azesp/azesp-governance#184 and #90 comment 7666668245. Require paired solutions in reusable build and test. Exercise both configurations and preserve dedicated intentional failure probes outside the positive suite. Downstream adoption remains gated on independent validation. Verify exact-head CI, both formats and configuration parity before independent acceptance. IDE verification remains pending. No publication or production pin change.
+
+## Independent review follow-up (SOL-01 and SOL-04)
+
+Inventory every C#, F# and VB project below the solution root, including generated source trees. Only .git, bin and obj directories are ignored. A nested project missing from both files must fail validation. Symlinks are unsupported.
+
+Only Azesp/devops also excludes build-failure/Failure.csproj and test-report-failure/Failure.csproj. Those deliberately failing fixtures have separate negative checks.
+
+The reusable build and build-test workflows default to the existing project, SLN or SLNX contract. To migrate, check in the paired root files, set solution to the explicit root .sln filename and set paired-solutions to true in both callers. This enables the full inventory check and dual-format test matrix. The DevOps positive callers opt in. Legacy CI exercises project build, project test and unpaired SLNX test without that input. Do not change a production reference until independently cleared.
+
+## SOL-06/07/08 review corrections
+
+Codex interactive, issue #76. Reject unsupported SLNX attributes, nested projects, folder nesting and configuration overrides. Retain explicit Debug and Release Any CPU mappings in SLN and SDK defaults in SLNX. The manual workflow defaults to test-report.slnx with paired validation off. CI reads both dispatch defaults and exercises that solution. Standard positive callers explicitly opt in. Canonical sources live in Azesp/azesp-governance under scripts/library-solutions. Run python3 scripts/check-solution-copies.py /path/to/sibling-checkouts from governance to detect drift.

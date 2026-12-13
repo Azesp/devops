@@ -9,7 +9,8 @@ jobs:
   smoke:
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
-      solution: test-report.slnx
+      solution: Azesp.DevOps.sln
+      paired-solutions: true
 
   pack:
     uses: ./.github/workflows/nuget-pack.yml
@@ -27,6 +28,15 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
+      - name: Exercise the manual dispatch defaults
+        run: |
+          set -euo pipefail
+          dispatch=$(sed -n '/^  workflow_dispatch:/,/^  workflow_call:/p' .github/workflows/dotnet-build-test.yml)
+          default=$(awk '/^      solution:/{flag=1} flag && /default:/{print $2; exit}' <<< "$dispatch")
+          paired=$(awk '/^      paired-solutions:/{flag=1} flag && /default:/{print $2; exit}' <<< "$dispatch")
+          test "$default" = test-report.slnx
+          test "$paired" = false
+          dotnet test --solution "$default" -c Release
       - name: Verify failed tests retain TRX
         env:
           AZESP_TEST_FAILURE: '1'
@@ -65,10 +75,11 @@ jobs:
           python3 - <<'PY'
           import json, pathlib
           root = pathlib.Path("reports")
-          assert len(list(root.rglob("*.trx"))) == 2
+          # TestReportSmoke, Integration and the solution-wide CoverageSmoke fixture.
+          assert len(list(root.rglob("*.trx"))) == 3
           assert (root / "index.html").is_file()
           totals = json.loads((root / "summary.json").read_text())
-          assert totals == {"total": 4, "passed": 3, "failed": 0, "notExecuted": 1}, totals
+          assert totals == {"total": 5, "passed": 4, "failed": 0, "notExecuted": 1}, totals
           PY
   consolidate-test:
     needs: smoke
@@ -91,5 +102,5 @@ jobs:
           result = json.loads(Path("consolidated/summary.json").read_text())
           assert result["passed"] is True
           assert result["missing"] == []
-          assert result["reports"][0]["summary"] == {"total":4,"passed":3,"failed":0,"skipped":1,"warnings":0}
+          assert result["reports"][0]["summary"] == {"total":5,"passed":4,"failed":0,"skipped":1,"warnings":0}
           PY

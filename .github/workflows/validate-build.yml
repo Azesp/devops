@@ -10,7 +10,8 @@ jobs:
   build:
     uses: ./.github/workflows/dotnet-build.yml
     with:
-      solution: smoke/Smoke.csproj
+      solution: Azesp.DevOps.sln
+      paired-solutions: true
   consolidate:
     if: always()
     needs: build
