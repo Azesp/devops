@@ -15,3 +15,6 @@ The reusable event validator checks the head branch alongside the canonical desc
 
 ## Synthetic producer contracts (#20)
 [API and database fixtures](docs/PRODUCER-FIXTURES.md) exercise required outcomes and field filtering with the existing reporting stack. These cases propose semantics for review. No production adapter or workflow pin changed.
+
+## Solution rollout (#76)
+Codex interactive, owner-directed via Azesp/azesp-governance#184 and #90 comment 7666668245. Require paired solutions in reusable build and test. Exercise both configurations and preserve dedicated intentional failure probes outside the positive suite. Downstream adoption remains gated on independent validation. Verify exact-head CI, both formats and configuration parity before independent acceptance. IDE verification remains pending. No publication or production pin change.

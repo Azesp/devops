@@ -15,3 +15,6 @@ For #74 re-review compare the event fixtures with Templates #35, including bare 
 
 ## Independent review for #20
 Run the [producer cases](docs/PRODUCER-FIXTURES.md) and confirm how muted failures, pending rebases, drift, overrides, cancellations and rollback should affect required gates. Verify sentinel exclusion from JSON and HTML. Keep #20 open for actual tool formats, artifacts and adapters. No production wiring or database execution is authorized by this fixture.
+
+## Solution rollout (#76)
+Codex interactive, owner-directed via Azesp/azesp-governance#184 and #90 comment 7666668245. Require paired solutions in reusable build and test. Exercise both configurations and preserve dedicated intentional failure probes outside the positive suite. Downstream adoption remains gated on independent validation. Verify exact-head CI, both formats and configuration parity before independent acceptance. IDE verification remains pending. No publication or production pin change.
