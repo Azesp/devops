@@ -11,7 +11,7 @@
     "execution": false
   },
   "recommendation": "https://github.com/Azesp/azesp-governance/issues/194",
-  "runner": "protected-main/ephemeral-github-hosted/no-secrets/metadata-only",
+  "runner": "reviewed-main/ephemeral-github-hosted/no-secrets/metadata-only",
   "revalidateBy": "2027-01-12T00:00:00Z",
   "providers": [
     {

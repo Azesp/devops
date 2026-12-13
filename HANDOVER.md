@@ -34,3 +34,5 @@ Codex interactive, issue #76. Reject unsupported SLNX attributes, nested project
 #78 implements the pending provider evidence gate. Follow docs/provider-suitability.md and Governance #194. No consumer adoption or container execution. Dispatch metadata only after independent review on protected main.
 
 #78 follow-up tests the reusable license step, bounded config redirects and canonical snapshot parity. See docs/provider-suitability.md. Both provider decisions remain pending. No metadata dispatch before protected-main merge.
+
+#80 replaces the previous protection prerequisite for public metadata only. See docs/provider-suitability.md. Dispatch after independent merge and successful main checks. Preserve all existing repository rules.
