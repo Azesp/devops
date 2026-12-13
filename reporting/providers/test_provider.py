@@ -221,3 +221,42 @@ class WorkflowTests(unittest.TestCase):
     def test_spdx_failure_preserved(self):
         for name in ("Npgsql", "other"):
             self.assertEqual(self.exercise("other.sln", [{"name": name}])[:2], (1, False))
+
+
+class DispatchTests(unittest.TestCase):
+    def test_dispatch_contract(self):
+        import re
+        workflow = (verify.BASE.parents[1] / ".github/workflows/provider-metadata.yml").read_text()
+        guard, = re.findall(r"^    if: (.+)$", workflow, re.M)
+        # Interpret only exact equality joined by AND. Fail on new syntax.
+        clauses = [re.fullmatch(r"github\.(\w+) == '([^']+)'", item).groups()
+                   for item in guard.split(" && ")]
+        def allows(**changes):
+            context = dict(event_name="workflow_dispatch", repository="Azesp/devops",
+                           ref="refs/heads/main", ref_protected=False) | changes
+            return all(context[key] == value for key, value in clauses)
+        self.assertTrue(allows())
+        self.assertTrue(allows(ref_protected=True))
+        for change in (dict(repository="other/devops"), dict(ref="refs/heads/other"),
+                       dict(ref="refs/tags/main"), dict(event_name="pull_request"),
+                       dict(event_name="push"), dict(event_name="pull_request_target")):
+            self.assertFalse(allows(**change))
+        self.assertEqual(workflow.replace(guard, "GUARD"), """name: Provider manifest evidence only
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    if: GUARD
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: reporting/providers
+          sparse-checkout-cone-mode: false
+      - run: python3 -I -B reporting/providers/metadata.py
+""")

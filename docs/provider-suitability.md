@@ -2,7 +2,7 @@
 
 [Governance #194](https://github.com/Azesp/azesp-governance/issues/194)
 defines the pending schema. The registry is vendored from
-[4c92134](https://github.com/Azesp/azesp-governance/blob/4c92134c1ded86d15b438596df80ca383d06144b/planning/providers/registry.json).
+[c3b0db5](https://github.com/Azesp/azesp-governance/blob/c3b0db5d68cc88752981cc7b001a31faa6921e26/planning/providers/registry.json).
 The consumer validates the byte digest before parsing and uses the same
 closed schema. No runtime branch lookup, caller override or network dependency.
 Review updates to the registry, schema, pinned digest and source SHA together.
@@ -24,7 +24,7 @@ decisions. The fixtures also exercise malformed, expired and mutated inputs.
 
 ## Metadata collection
 
-Dispatch Provider manifest evidence only from protected DevOps main after
+Dispatch Provider manifest evidence only from DevOps main after
 review. No inputs, PR checkout, repository secrets, registry credentials,
 Docker, layers or artifact upload. An ephemeral GitHub-hosted
 runner checks only pinned public metadata. Checkout uses read-only contents
@@ -43,7 +43,7 @@ configuration and Docker Hub tag lookup remained unreachable (URL errors).
 Earlier Docker Hub and vendor security/terms requests returned proxy HTTP
 403. No current platform binding, CVE inventory, provenance, supported
 servicing, Developer edition or EULA clearance. Recheck independently
-on Governance #194. Do not dispatch until reviewed protected-main merge.
+on Governance #194. Do not dispatch until reviewed main merge.
 
 ## Scope and synchronized updates
 
@@ -60,3 +60,18 @@ offline sibling comparison from planning/providers/README.md. Request
 independent review for both repositories before adoption. For rollback
 restore both vendored files and pins together. Expired snapshots still deny
 use at or after the UTC deadline. No consumer pin changes.
+
+## #80 dispatch and trust
+
+The #78 run skipped because main was unprotected. Under Governance #198
+branch protection is independent of routine CI eligibility. Before manual
+dispatch compare the live Azesp/devops main SHA with the independently
+reviewed merge and its successful checks. Inspect the resulting run SHA
+before relying on evidence. Discard mismatches and repeat review. Checkout
+is pinned to that dispatch SHA. No PR code, secrets, layers or image runs.
+
+The reusable workflow audit found no other ref_protected execution predicate.
+Do not extend this exception to publishers, privileged operations, approvals
+or releases. Those retain trusted revision and configured protection controls.
+If dispatch fails or produces unexpected evidence, stop using its results
+and revert the workflow change through review. No provider grants.

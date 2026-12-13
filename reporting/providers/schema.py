@@ -25,7 +25,7 @@ def validate(data):
                           packable=False, redistribution=False, execution=False), "scope")
     for flag in ("execution", "packable", "redistribution"):
         require(scope[flag] is False, flag)
-    require(data["runner"] == "protected-main/ephemeral-github-hosted/no-secrets/metadata-only", "runner")
+    require(data["runner"] == "reviewed-main/ephemeral-github-hosted/no-secrets/metadata-only", "runner")
     require(data["recommendation"] == "https://github.com/Azesp/azesp-governance/issues/194", "recommendation")
     deadline(data)
     expected = {

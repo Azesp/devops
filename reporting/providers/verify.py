@@ -10,8 +10,8 @@ from zipfile import ZipFile
 
 BASE = Path(__file__).resolve().parent
 REGISTRY = BASE / "registry.json"
-REVISION = "4c92134c1ded86d15b438596df80ca383d06144b"
-MANIFEST_SHA256 = "c7ba55c73bcff4557f6bf2f6fcf0458cb36e03b2e0086fd24c86dbe3f330e9c8"
+REVISION = "c3b0db5d68cc88752981cc7b001a31faa6921e26"
+MANIFEST_SHA256 = "9aff28417fc884bf4e995b7c3e246912652ed4ecff78cc1f0746284a5dcb613e"
 
 
 def snapshot(raw, schema, registry):
