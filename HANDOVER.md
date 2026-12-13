@@ -18,3 +18,11 @@ Run the [producer cases](docs/PRODUCER-FIXTURES.md) and confirm how muted failur
 
 ## Solution rollout (#76)
 Codex interactive, owner-directed via Azesp/azesp-governance#184 and #90 comment 7666668245. Require paired solutions in reusable build and test. Exercise both configurations and preserve dedicated intentional failure probes outside the positive suite. Downstream adoption remains gated on independent validation. Verify exact-head CI, both formats and configuration parity before independent acceptance. IDE verification remains pending. No publication or production pin change.
+
+## Independent review follow-up (SOL-01 and SOL-04)
+
+Inventory every C#, F# and VB project below the solution root, including generated source trees. Only .git, bin and obj directories are ignored. A nested project missing from both files must fail validation. Symlinks are unsupported.
+
+Only Azesp/devops also excludes build-failure/Failure.csproj and test-report-failure/Failure.csproj. Those deliberately failing fixtures have separate negative checks.
+
+The reusable build and build-test workflows default to the existing project, SLN or SLNX contract. To migrate, check in the paired root files, set solution to the explicit root .sln filename and set paired-solutions to true in both callers. This enables the full inventory check and dual-format test matrix. The DevOps positive callers opt in. Legacy CI exercises project build, project test and unpaired SLNX test without that input. Do not change a production reference until independently cleared.

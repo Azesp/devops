@@ -11,6 +11,7 @@ jobs:
     uses: ./.github/workflows/dotnet-build.yml
     with:
       solution: Azesp.DevOps.sln
+      paired-solutions: true
   consolidate:
     if: always()
     needs: build

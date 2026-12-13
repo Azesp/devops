@@ -10,6 +10,7 @@ jobs:
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: Azesp.DevOps.sln
+      paired-solutions: true
 
   pack:
     uses: ./.github/workflows/nuget-pack.yml
