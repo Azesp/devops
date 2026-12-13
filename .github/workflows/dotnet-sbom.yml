@@ -58,7 +58,12 @@ jobs:
       - name: Enforce dependency license policy
         id: licenses
         run: |
-          python3 .azesp-contract/reporting/check_licenses.py "$RUNNER_TEMP/sbom/bom.json" .azesp-contract/reporting/license-policy.json "$RUNNER_TEMP/sbom/license-compliance.json"
+          result=0
+          python3 .azesp-contract/reporting/check_licenses.py "$RUNNER_TEMP/sbom/bom.json" .azesp-contract/reporting/license-policy.json "$RUNNER_TEMP/sbom/license-compliance.json" || result=$?
+          if [[ "$GITHUB_REPOSITORY" == "Azesp/factory-sandbox" ]]; then
+            python3 -I -B .azesp-contract/reporting/providers/verify.py || result=1
+          fi
+          exit "$result"
       - name: Publish inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
