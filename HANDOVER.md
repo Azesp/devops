@@ -26,3 +26,7 @@ Inventory every C#, F# and VB project below the solution root, including generat
 Only Azesp/devops also excludes build-failure/Failure.csproj and test-report-failure/Failure.csproj. Those deliberately failing fixtures have separate negative checks.
 
 The reusable build and build-test workflows default to the existing project, SLN or SLNX contract. To migrate, check in the paired root files, set solution to the explicit root .sln filename and set paired-solutions to true in both callers. This enables the full inventory check and dual-format test matrix. The DevOps positive callers opt in. Legacy CI exercises project build, project test and unpaired SLNX test without that input. Do not change a production reference until independently cleared.
+
+## SOL-06/07/08 review corrections
+
+Codex interactive, issue #76. Reject unsupported SLNX attributes, nested projects, folder nesting and configuration overrides. Retain explicit Debug and Release Any CPU mappings in SLN and SDK defaults in SLNX. The manual workflow defaults to test-report.slnx with paired validation off. CI reads both dispatch defaults and exercises that solution. Standard positive callers explicitly opt in. Canonical sources live in Azesp/azesp-governance under scripts/library-solutions. Run python3 scripts/check-solution-copies.py /path/to/sibling-checkouts from governance to detect drift.

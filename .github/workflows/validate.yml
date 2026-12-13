@@ -28,6 +28,15 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
+      - name: Exercise the manual dispatch defaults
+        run: |
+          set -euo pipefail
+          dispatch=$(sed -n '/^  workflow_dispatch:/,/^  workflow_call:/p' .github/workflows/dotnet-build-test.yml)
+          default=$(awk '/^      solution:/{flag=1} flag && /default:/{print $2; exit}' <<< "$dispatch")
+          paired=$(awk '/^      paired-solutions:/{flag=1} flag && /default:/{print $2; exit}' <<< "$dispatch")
+          test "$default" = test-report.slnx
+          test "$paired" = false
+          dotnet test --solution "$default" -c Release
       - name: Verify failed tests retain TRX
         env:
           AZESP_TEST_FAILURE: '1'
