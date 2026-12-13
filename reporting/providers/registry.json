@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "scope": {
+    "repository": "Azesp/factory-sandbox",
+    "solution": "Azesp.FactorySandbox.sln",
+    "purpose": "internal-test-ci",
+    "framework": "net10.0",
+    "platform": "linux/amd64",
+    "packable": false,
+    "redistribution": false,
+    "execution": false
+  },
+  "recommendation": "https://github.com/Azesp/azesp-governance/issues/194",
+  "runner": "protected-main/ephemeral-github-hosted/no-secrets/metadata-only",
+  "revalidateBy": "2027-01-12T00:00:00Z",
+  "providers": [
+    {
+      "project": "tests/Azesp.PostgreSql.Tests/Azesp.PostgreSql.Tests.csproj",
+      "package": "Npgsql",
+      "version": "9.0.4",
+      "sha256": "607d9060b7b9e9d1fa34d1a04b02c868779f8e42902e1d127f8bcc5a825c8b25",
+      "license": "expression:PostgreSQL",
+      "terms": "https://github.com/npgsql/npgsql/blob/v9.0.4/LICENSE",
+      "termsSha256": "2e1d9cc6ed4eb7fe6fa82091846c06b4f58571a2c3b54777db6baeca10dd2d74",
+      "decision": "pending",
+      "reviewEvidence": null,
+      "servicingEvidence": null,
+      "advisoryCheckedAt": null,
+      "image": {
+        "tag": "postgres:17.6",
+        "platformDigest": "sha256:8259ff12af407097391726fc01ee4b6aefad91777849d51e491d95c46f8ccc63",
+        "source": "https://github.com/docker-library/repo-info/blob/ca0fb499b20ed1e8ace32588f201ddee1fb70f7d/repos/postgres/remote/17.6.md",
+        "observation": "historical-only",
+        "edition": "PostgreSQL Community",
+        "termsEvidence": null,
+        "provenance": null,
+        "scanTimestamp": null,
+        "scanEvidence": null,
+        "status": "denied"
+      }
+    },
+    {
+      "project": "tests/Azesp.SqlServer.Tests/Azesp.SqlServer.Tests.csproj",
+      "package": "Microsoft.Data.SqlClient.SNI.runtime",
+      "version": "6.0.2",
+      "sha256": "090b897e3658a11c5f734edc4b350d08e39dce6509bb4a75d09f96a5c1b6049d",
+      "license": "file:LICENSE.txt",
+      "terms": "LICENSE.txt",
+      "termsSha256": "9335e8bad875dd7be4eebd55d2335eb6433d1cea61aadb3817af7807bef8932a",
+      "decision": "pending",
+      "reviewEvidence": null,
+      "servicingEvidence": null,
+      "advisoryCheckedAt": null,
+      "image": {
+        "tag": "mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04",
+        "platformDigest": "sha256:7c29dfbac885ad7519e219c7fe4aee0e67283e21a10e9c252d13b0fbde1866f8",
+        "source": "https://mcr.microsoft.com/v2/mssql/server/manifests/2022-CU20-ubuntu-22.04",
+        "observation": "manifest-only",
+        "edition": "Developer required, unverified",
+        "termsEvidence": null,
+        "provenance": null,
+        "scanTimestamp": null,
+        "scanEvidence": null,
+        "status": "denied"
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+name: Provider manifest evidence only
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    if: github.repository == 'Azesp/devops' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: reporting/providers
+          sparse-checkout-cone-mode: false
+      - run: python3 -I -B reporting/providers/metadata.py

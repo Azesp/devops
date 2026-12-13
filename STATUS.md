@@ -24,3 +24,7 @@ Codex review follow-up for SOL-01 and SOL-04 on #76. Recheck current CI and requ
 ## SOL-06/07/08 review corrections
 
 Codex interactive, issue #76. Regression coverage updated. Recheck CI and obtain fresh independent review on the new head.
+
+#78 implements the pending provider evidence gate. Follow docs/provider-suitability.md and Governance #194. No consumer adoption or container execution. Dispatch metadata only after independent review on protected main.
+
+#78 follow-up tests the reusable license step, bounded config redirects and canonical snapshot parity. See docs/provider-suitability.md. Both provider decisions remain pending. No metadata dispatch before protected-main merge.
