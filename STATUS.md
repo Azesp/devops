@@ -30,3 +30,6 @@ Codex interactive, issue #76. Regression coverage updated. Recheck CI and obtain
 #78 follow-up tests the reusable license step, bounded config redirects and canonical snapshot parity. See docs/provider-suitability.md. Both provider decisions remain pending. No metadata dispatch before protected-main merge.
 
 #80 replaces the previous protection prerequisite for public metadata only. See docs/provider-suitability.md. Dispatch after independent merge and successful main checks. Preserve all existing repository rules.
+
+## Provider diagnostics (#78)
+Offline probes distinguish HTTP, platform and digest failures. Registry decisions and sandbox execution remain denied. Review the new head and rerun metadata only from reviewed main.

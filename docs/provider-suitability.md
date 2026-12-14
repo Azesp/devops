@@ -75,3 +75,11 @@ Do not extend this exception to publishers, privileged operations, approvals
 or releases. Those retain trusted revision and configured protection controls.
 If dispatch fails or produces unexpected evidence, stop using its results
 and revert the workflow change through review. No provider grants.
+
+### Metadata denial diagnostics (#78)
+A rejected HTTP response reports only its status. A platform mismatch,
+digest mismatch, rejected redirect or size violation reports the local
+check that failed. Other parser and transport failures show the exception
+class only. Do not paste raw signed redirect URLs, headers or payloads into
+logs. Investigate the failed check against current official evidence.
+A successful match still grants no execution or redistribution permission.

@@ -175,6 +175,50 @@ class RedirectTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "config hash"):
                 metadata.sql(image)
 
+class DiagnosticTests(unittest.TestCase):
+    def run_check(self, replies, expected=1):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        output = StringIO()
+        rows = verify.load_registry(verify.REGISTRY.read_bytes())["providers"]
+        with patch.object(metadata, "build_opener") as builder, redirect_stdout(output):
+            builder.return_value.open.side_effect = replies
+            self.assertEqual(metadata.check_rows(rows), expected)
+        self.assertIn("execution remain uncleared", output.getvalue())
+        self.assertNotIn("private-marker", output.getvalue())
+        return output.getvalue()
+
+    def test_http_status_without_url_and_continue(self):
+        from io import BytesIO
+        error = metadata.HTTPError("https://example.invalid/private-marker", 403,
+                                   "private-marker", {}, BytesIO())
+        output = self.run_check([error, BytesIO(b"private-marker")])
+        self.assertIn("Npgsql unverified HTTP 403", output)
+        self.assertIn("unverified SQL manifest", output)
+
+    def test_missing_platform_and_network_error(self):
+        from io import BytesIO
+        output = self.run_check([BytesIO(b'{"name":"17.6","images":[]}'),
+                                 OSError("private-marker")])
+        self.assertIn("expected one postgres linux/amd64 entry", output)
+        self.assertIn("unverified OSError", output)
+
+    def test_digest_drift_and_invalid_payload(self):
+        from io import BytesIO
+        tag = {"name": "17.6", "images": [
+            {"os": "linux", "architecture": "amd64", "digest": "private-marker"}]}
+        output = self.run_check([BytesIO(json.dumps(tag).encode()), BytesIO(b"bad")])
+        self.assertIn("postgres platform digest", output)
+        output = self.run_check([BytesIO(b"private-marker"), BytesIO(b"bad")])
+        self.assertIn("JSONDecodeError", output)
+
+    def test_success_remains_metadata_only(self):
+        with patch.object(metadata, "postgres") as pg, patch.object(metadata, "sql") as sql:
+            self.run_check([], expected=0)
+            pg.assert_called_once()
+            sql.assert_called_once()
+
+
 class WorkflowTests(unittest.TestCase):
     def exercise(self, solution, components, repository="Azesp/factory-sandbox"):
         import os
