@@ -9,7 +9,16 @@ from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify import eligible_time, REGISTRY, load_registry, require
+from verify import eligible_time, REGISTRY, load_registry
+
+
+class MetadataFailure(ValueError):
+    """Only fixed, locally defined reasons may be reported."""
+
+
+def require(ok, reason):
+    if not ok:
+        raise MetadataFailure(reason)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -34,7 +43,9 @@ def get(url, accept="application/json"):
             response = build_opener(NoRedirect).open(Request(url, headers={"Accept": accept}), timeout=20)
         except HTTPError as error:
             with error:
-                require(config and error.code in (307, 308) and hop < 2, f"HTTP {error.code}")
+                if not config or error.code not in (307, 308):
+                    raise MetadataFailure(f"HTTP {int(error.code)}") from None
+                require(hop < 2, "redirect limit")
                 target = error.headers["Location"]
                 require(target and not any(ord(c) <= 32 or ord(c) >= 127 for c in target), "redirect")
                 dest = urlsplit(target)
@@ -49,13 +60,15 @@ def get(url, accept="application/json"):
             raw = response.read(LIMIT + 1)
             require(len(raw) <= LIMIT, "metadata size")
             return raw
-    raise ValueError("redirect limit")
+    raise MetadataFailure("redirect limit")
 
 
 def postgres(image):
     tag = json.loads(get("https://hub.docker.com/v2/repositories/library/postgres/tags/17.6"))
     require(tag["name"] == "17.6", "tag")
-    entry, = [x for x in tag["images"] if x["os"] == "linux" and x["architecture"] == "amd64"]
+    matches = [x for x in tag["images"] if x["os"] == "linux" and x["architecture"] == "amd64"]
+    require(len(matches) == 1, "expected one postgres linux/amd64 entry")
+    entry = matches[0]
     require(entry["digest"] == image["platformDigest"], "postgres platform digest")
     print("PostgreSQL linux/amd64", entry["digest"])
 
@@ -73,20 +86,24 @@ def sql(image):
     print("SQL linux/amd64 confirmed")
 
 
-if __name__ == "__main__":
-    registry = load_registry(REGISTRY.read_bytes())
-    eligible_time(registry, datetime.now(timezone.utc))
-    rows = registry["providers"]
+def check_rows(rows):
     checks = {"Npgsql": postgres, "Microsoft.Data.SqlClient.SNI.runtime": sql}
     failed = False
     for row in rows:
         try:
             checks[row["package"]](row["image"])
-        except HTTPError as error:
-            print(row["package"], "metadata unavailable, HTTP", error.code)
+        except MetadataFailure as error:
+            print(row["package"], "unverified", str(error))
             failed = True
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+            # Raw exception text can contain response fragments or signed URLs.
             print(row["package"], "unverified", type(error).__name__)
             failed = True
     print("Metadata only. Provenance, CVEs, terms and execution remain uncleared.")
-    sys.exit(int(failed))
+    return int(failed)
+
+
+if __name__ == "__main__":
+    registry = load_registry(REGISTRY.read_bytes())
+    eligible_time(registry, datetime.now(timezone.utc))
+    sys.exit(check_rows(registry["providers"]))

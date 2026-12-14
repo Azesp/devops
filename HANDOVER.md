@@ -36,3 +36,6 @@ Codex interactive, issue #76. Reject unsupported SLNX attributes, nested project
 #78 follow-up tests the reusable license step, bounded config redirects and canonical snapshot parity. See docs/provider-suitability.md. Both provider decisions remain pending. No metadata dispatch before protected-main merge.
 
 #80 replaces the previous protection prerequisite for public metadata only. See docs/provider-suitability.md. Dispatch after independent merge and successful main checks. Preserve all existing repository rules.
+
+## Provider metadata (#78)
+Codex on codex/78-metadata-diagnostics. Reproduce with python3 -B -m unittest discover -s reporting/providers -p test_provider.py. After independent review and authorized merge, use the existing main-only manual workflow to identify the prior ValueError causes. Do not dispatch PR code or change pending decisions.
