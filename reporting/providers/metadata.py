@@ -1,6 +1,7 @@
 """Read only fixed public metadata endpoints. Never fetch an image layer."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
@@ -49,11 +50,13 @@ def get(url, accept="application/json"):
                 target = error.headers["Location"]
                 require(target and not any(ord(c) <= 32 or ord(c) >= 127 for c in target), "redirect")
                 dest = urlsplit(target)
-                require(dest.scheme == "https" and dest.netloc in (CDN, CDN + ":443")
-                        and not dest.fragment and "%" not in dest.path and chr(92) not in dest.path
-                        and ".." not in dest.path.split("/")
-                        and dest.path.endswith("/docker/registry/v2/blobs/sha256/00/" + CONFIG + "/data"),
-                        "redirect destination")
+                require(dest.scheme == "https", "redirect scheme")
+                require(dest.netloc in (CDN, CDN + ":443"), "redirect authority")
+                require(not dest.fragment, "redirect fragment")
+                require("%" not in dest.path and chr(92) not in dest.path
+                        and ".." not in dest.path.split("/"), "redirect path encoding")
+                require(dest.path.endswith("/docker/registry/v2/blobs/sha256/00/" + CONFIG + "/data"),
+                        "redirect config path")
                 url = target
                 continue
         with response:
@@ -69,8 +72,12 @@ def postgres(image):
     matches = [x for x in tag["images"] if x["os"] == "linux" and x["architecture"] == "amd64"]
     require(len(matches) == 1, "expected one postgres linux/amd64 entry")
     entry = matches[0]
-    require(entry["digest"] == image["platformDigest"], "postgres platform digest")
-    print("PostgreSQL linux/amd64", entry["digest"])
+    observed = entry["digest"]
+    require(isinstance(observed, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", observed),
+            "postgres platform digest format")
+    # Only normalized public identifiers may enter logs. Never adopt the observed value.
+    print("PostgreSQL linux/amd64 observed", observed)
+    require(observed == image["platformDigest"], "postgres platform digest mismatch")
 
 
 def sql(image):

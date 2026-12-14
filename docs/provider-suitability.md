@@ -83,3 +83,12 @@ check that failed. Other parser and transport failures show the exception
 class only. Do not paste raw signed redirect URLs, headers or payloads into
 logs. Investigate the failed check against current official evidence.
 A successful match still grants no execution or redistribution permission.
+
+[Reviewed dispatch 49206108608](https://github.com/Azesp/devops/actions/runs/49206108608/job/151374757130)
+matched the MCR manifest but rejected a configuration redirect and detected
+PostgreSQL digest drift. Compare the reported linux/amd64 observation to
+the reviewed registry and official image history. The output accepts only
+a lowercase SHA-256 identifier. A mismatch still fails. Redirect failures
+identify the rule without exposing a signed URI or changing the allowlist.
+Do not copy an observed digest into a pin without independent provenance,
+servicing, vulnerability, terms and platform review.
