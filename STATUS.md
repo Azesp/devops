@@ -33,3 +33,6 @@ Codex interactive, issue #76. Regression coverage updated. Recheck CI and obtain
 
 ## Provider diagnostics (#78)
 Offline probes distinguish HTTP, platform and digest failures. Registry decisions and sandbox execution remain denied. Review the new head and rerun metadata only from reviewed main.
+
+## #78 observation follow-up
+The reviewed dispatch at 681d504 denied both candidates. Valid public platform digests and fixed redirect failure labels are diagnostic only.

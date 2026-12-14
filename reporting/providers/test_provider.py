@@ -212,6 +212,47 @@ class DiagnosticTests(unittest.TestCase):
         output = self.run_check([BytesIO(b"private-marker"), BytesIO(b"bad")])
         self.assertIn("JSONDecodeError", output)
 
+    def test_valid_drift_is_visible_but_denied(self):
+        from io import BytesIO
+        observed = "sha256:" + "a" * 64
+        tag = {"name": "17.6", "images": [
+            {"os": "linux", "architecture": "amd64", "digest": observed}]}
+        output = self.run_check([BytesIO(json.dumps(tag).encode()), BytesIO(b"bad")])
+        self.assertIn("linux/amd64 observed " + observed, output)
+        self.assertIn("platform digest mismatch", output)
+
+    def test_malformed_observation_is_never_printed(self):
+        from io import BytesIO
+        for digest in ("sha256:" + "a" * 64 + "\nprivate-marker", None, "sha256:" + "A" * 64):
+            tag = {"name": "17.6", "images": [
+                {"os": "linux", "architecture": "amd64", "digest": digest}]}
+            output = self.run_check([BytesIO(json.dumps(tag).encode()), BytesIO(b"bad")])
+            self.assertIn("digest format", output)
+            self.assertNotIn("linux/amd64 observed", output)
+
+    def test_redirect_denial_reports_only_the_failed_rule(self):
+        from io import BytesIO
+        import hashlib
+        manifest = json.dumps({"config": {"digest": "sha256:" + metadata.CONFIG}}).encode()
+        image = {"source": "https://example.invalid/manifest",
+                 "platformDigest": "sha256:" + hashlib.sha256(manifest).hexdigest()}
+        target = RedirectTests.target
+        for destination, reason in (
+                (target.replace("https:", "http:"), "scheme"),
+                (target.replace(metadata.CDN, "other.invalid"), "authority"),
+                (target + "#x", "fragment"),
+                (target.replace("/prefix/", "/../"), "path encoding"),
+                (target.replace(metadata.CONFIG, "wrong"), "config path")):
+            error = metadata.HTTPError(metadata.ORIGIN, 307, "", {
+                "Location": destination + "?private-marker"}, BytesIO())
+            with patch.object(metadata, "build_opener") as builder:
+                send = builder.return_value.open
+                send.side_effect = [BytesIO(manifest), error]
+                with self.assertRaises(metadata.MetadataFailure) as caught:
+                    metadata.sql(image)
+                self.assertEqual(str(caught.exception), "redirect " + reason)
+                self.assertEqual(send.call_count, 2)
+
     def test_success_remains_metadata_only(self):
         with patch.object(metadata, "postgres") as pg, patch.object(metadata, "sql") as sql:
             self.run_check([], expected=0)

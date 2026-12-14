@@ -39,3 +39,6 @@ Codex interactive, issue #76. Reject unsupported SLNX attributes, nested project
 
 ## Provider metadata (#78)
 Codex on codex/78-metadata-diagnostics. Reproduce with python3 -B -m unittest discover -s reporting/providers -p test_provider.py. After independent review and authorized merge, use the existing main-only manual workflow to identify the prior ValueError causes. Do not dispatch PR code or change pending decisions.
+
+## #78 next verification
+Codex branch codex/78-verify-observations. Recheck the 27 offline tests and redirect restrictions. After authorized merge use the reviewed main-only dispatch. No live provider execution, redirect expansion or pin change.
