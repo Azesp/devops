@@ -137,3 +137,32 @@ class CoverageIntegrity(unittest.TestCase):
             check_head(None)
             with self.assertRaises(ValueError):
                 check_head("a"*40)
+
+    def test_xml_reader_on_another_runner(self):
+        from consolidate import verify_coverage
+        from details import coverage_groups
+        xml = self.sample()
+        xml.find(".//class").set("filename", "home/runner/work/devops/devops/C.cs")
+        rows = coverage_rows(xml, {"App"})
+        self.assertEqual(rows[0]["source"], "C.cs")
+        report = dict(summary=dict(total=1, passed=1, failed=0, skipped=0, warnings=0), artifacts=[])
+        metrics = dict(productionAssemblies=["App"], exclusions=[], reports=[], missingAssemblies=[])
+        records = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for index in range(2):
+                filename = f"coverage-{index}.xml"
+                ET.ElementTree(xml).write(root/filename)
+                report["artifacts"].append(dict(type="cobertura", path=filename))
+                metrics["reports"].append(dict(report=filename, linesValid=1, linesCovered=1,
+                    branchesValid=2, branchesCovered=1, lineRate=1, branchRate=0.5, branchMinimum=50))
+                records.extend(dict(row, report=filename) for row in rows)
+            metrics["groups"] = coverage_groups(records)
+            verify_coverage(root, records, metrics, report)
+            metrics["reports"][0]["branchMinimum"] = 51
+            with self.assertRaises(ValueError):
+                verify_coverage(root, records, metrics, report)
+            metrics["reports"][0]["branchMinimum"] = 50
+            metrics["productionAssemblies"].append("Missing")
+            with self.assertRaises(ValueError):
+                verify_coverage(root, records, metrics, report)

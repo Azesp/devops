@@ -143,9 +143,9 @@ def verify_coverage(folder, records, metrics, report):
         for key, count in counts.items():
             if type(metric[key]) is not int or count != metric[key]:
                 raise ValueError("Coverage count mismatch")
-        for kind in ("line", "branch"):
-            valid = counts[kind+"sValid"]
-            rate = counts[kind+"sCovered"]/valid if valid else None
+        for kind, plural in (("line", "lines"), ("branch", "branches")):
+            valid = counts[plural+"Valid"]
+            rate = counts[plural+"Covered"]/valid if valid else None
             limit = metric.get(kind+"Minimum")
             if rate != metric[kind+"Rate"] or (limit is not None and (
                     not number(limit) or limit > 100 or rate is None or rate*100 < limit)):

@@ -601,6 +601,14 @@ jobs:
               return {r["assembly"] for r in rows if r["level"] == "class" and (r["covered"] or r["uncovered"])}
 
 
+          def coverage_source(filename):
+              # Cobertura can emit the hosted workspace prefix without its leading slash.
+              # Normalize identically when replaying the ZIP outside the producer workspace.
+              if filename:
+                  filename = re.sub(r"^/?home/runner/work/([^/]+)/\1/", "", filename)
+              return clean(filename)
+
+
           def coverage_rows(xml, production):
               rows, found = [], set()
               for package in xml.findall("./packages/package"):
@@ -624,7 +632,7 @@ jobs:
                               found.add(assembly)
                           rows.append(dict(name=name if node is cls else name+"."+node.attrib["name"]+node.get("signature", ""),
                                            assembly=assembly, namespace=name.rpartition(".")[0], className=name,
-                                           level="class" if node is cls else "method", source=clean(cls.get("filename")),
+                                           level="class" if node is cls else "method", source=coverage_source(cls.get("filename")),
                                            covered=lines, uncovered=missed, branches=branches,
                                            outcome="Incomplete" if missed or any(b["missed"] for b in branches) else "Covered"))
               if not found or not found <= production:
