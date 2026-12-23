@@ -216,7 +216,9 @@ jobs:
                   return value
               if re.fullmatch(r"(?:[0-9]+:)?[a-fA-F0-9-]{36}(?::[a-fA-F0-9-]{36})?", value):
                   return value
-              value = value.replace(os.getcwd() + "/", "")
+              value = value.replace(os.getcwd() + "/", "").replace(os.getcwd().lstrip("/") + "/", "")
+              if os.getenv("RUNNER_TEMP"):
+                  value = value.replace(os.environ["RUNNER_TEMP"]+"/", "$RUNNER_TEMP/")
               if "PRIVATE KEY" in value.upper():
                   return "[withheld]"
               return "\n".join("[withheld]" if SENSITIVE.search(line) else line for line in value.split("\n"))
@@ -332,6 +334,19 @@ jobs:
               save(folder, category+"-details.json", dict(summary, records=rows))
               esc = html.escape
               overview = esc(json.dumps(summary, indent=2))
+              badges = Counter(r.get("outcome", "Unavailable") for r in rows)
+              badges.update({"Elapsed ms":sum(c["durationMs"] for c in meta.get("commands",{}).values())}
+                            if meta.get("commands") else {})
+              cards = "".join(f"<div><dt>{esc(k)}</dt><dd>{v}</dd></div>" for k,v in badges.items())
+              problems = "".join(f"<li>{esc(e)}</li>" for e in errors)
+              timings = "".join(f'<li>{esc(r.get("name") or "Unavailable")} · {r["durationMs"]} ms</li>' for r in slow)
+              ranking = f"<details><summary>Slowest {len(slow)} executions</summary><ol>{timings}</ol></details>" if slow else ""
+              if category == "coverage":
+                  for item in metrics["reports"]:
+                      for key in ("line","branch"):
+                          rate = item[key+"Rate"]
+                          label = f"{rate:.2%}" if rate is not None else "Unavailable"
+                          cards += f"<div><dt>{key.title()} coverage</dt><dd>{label}</dd></div>"
               body = []
               markdown = [f"# {category} {status}", "", "    " + overview.replace("\n", "\n    ")]
               for row in rows:
@@ -339,14 +354,21 @@ jobs:
                   markdown.append("    " + detail.replace("\n", "\n    "))
                   values = [row.get(k) for k in ("outcome", "assembly", "durationMs")]
                   cells = "".join("<td>"+esc(str(v if v is not None else "Unavailable"))+"</td>" for v in values)
-                  body.append(f'<tr>{cells}<td><details><summary>{esc(row.get("name") or "Unavailable")}</summary><pre>{detail}</pre></details></td></tr>')
+                  description = esc(row.get("description") or "Description unavailable") if category == "test" else ""
+                  body.append(f'<tr>{cells}<td><details><summary>{esc(row.get("name") or "Unavailable")}</summary><pre>{detail}</pre></details>{description}</td></tr>')
               page = """<!doctype html><html lang="en"><meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1">
           <style>body{font:16px system-ui;color:#17324a;max-width:75rem;margin:auto;padding:1rem}
           table{width:100%;border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #bbc;text-align:left}
           pre,td{white-space:pre-wrap;overflow-wrap:anywhere}button,input,select{font:inherit;padding:.4rem}
-          summary,button{cursor:pointer}section{overflow:auto}tr:nth-child(odd){background:#eef6fa}</style>"""
-              page += f"<title>{category} {status}</title><h1>{category.title()} · {status}</h1><pre>{overview}</pre>"
+          dl,nav{display:flex;flex-wrap:wrap;gap:.8rem}dl div{padding:1rem;background:#eaf2fa;border-radius:.4rem}
+          dd{font-size:1.4rem;font-weight:bold;margin:0}nav{margin:1.5rem 0}details{padding:.5rem 0}
+          h1{border-bottom:3px solid #197669;padding-bottom:.6rem}.FAIL{color:#a71610;border-color:currentColor}
+          summary{font-weight:bold}summary,button{cursor:pointer}section{overflow:auto}tr:nth-child(odd){background:#eef6fa}</style>"""
+              page += (f'<title>{category} {status}</title><h1 class="{status}">{category.title()} · {status}</h1>'
+                       f'<p>{esc(meta.get("repository",""))} · <code>{esc(meta.get("sha",""))}</code></p>'
+                       f'<dl>{cards}</dl><ul>{problems}</ul>{ranking}'
+                       f'<details><summary>Execution metadata and metrics</summary><pre>{overview}</pre></details>')
               page += """<nav><label>Search <input type="search"></label>
           <label>Outcome <select><option value="">All</option></select></label>
           <button id="group">Group by assembly</button></nav><section><table><thead><tr>"""
@@ -450,7 +472,9 @@ jobs:
                   if args[0] == "msbuild" and re.fullmatch(r"[0-9.]+(?:\+[a-f0-9]+)?",raw):
                       return raw
                   return clean(raw)
-              return dict(repository=os.environ["GITHUB_REPOSITORY"], branch=clean(os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME")),
+              event_path = os.getenv("GITHUB_EVENT_PATH")
+              event = json.loads(Path(event_path).read_text()) if event_path else {}
+              return dict(prHead=event.get("pull_request",{}).get("head",{}).get("sha"), repository=os.environ["GITHUB_REPOSITORY"], branch=clean(os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME")),
                           sha=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
                           os=platform.system(), architecture=platform.machine(), configuration="Release", sdk=version("--version"),
                           runtime=[line.split(" [")[0] for line in version("--list-runtimes").splitlines()],
@@ -540,7 +564,7 @@ jobs:
                               found.add(assembly)
                           rows.append(dict(name=name if node is cls else name+"."+node.attrib["name"]+node.get("signature", ""),
                                            assembly=assembly, namespace=name.rpartition(".")[0], className=name,
-                                           level="class" if node is cls else "method", source=cls.get("filename"),
+                                           level="class" if node is cls else "method", source=clean(cls.get("filename")),
                                            covered=lines, uncovered=missed, branches=branches,
                                            outcome="Incomplete" if missed or any(b["missed"] for b in branches) else "Covered"))
               if not production.intersection(found):
@@ -613,9 +637,27 @@ jobs:
                       group["missed"] += len(row["uncovered"])
                       group["branchesCovered"] += sum(b["covered"] for b in row["branches"])
                       group["branchesMissed"] += sum(b["missed"] for b in row["branches"])
-              metrics = dict(reports=reports, groups=groups, exclusions=None)
+              config = project.parent/"testconfig.json"
+              exclusions = None
+              if config.is_file():
+                  try:
+                      options = json.loads(config.read_text()).get("platformOptions",{}).get("Coverlet",{})
+                      exclusions = [dict(pattern=clean(pattern), reason="Project Coverlet exclude setting")
+                                    for pattern in options.get("exclude","").split(",") if pattern]
+                      if options.get("includeTestAssembly") is False:
+                          exclusions.append(dict(pattern=clean(project.stem), reason="includeTestAssembly is false"))
+                  except (ValueError, AttributeError):
+                      errors.append("Invalid exclusion settings")
+              metrics = dict(reports=reports, groups=groups, exclusions=exclusions)
               save(folder, "metrics.json", metrics)
               duration = root / "coverage-duration-ms"
+              cmd = root/"coverage.command"
+              if cmd.is_file():
+                  meta["commands"]["coverage"] = json.loads(cmd.read_text())
+                  if meta["commands"]["coverage"]["exitCode"] != 0:
+                      errors.append("Coverage command failed")
+              else:
+                  errors.append("Missing coverage command")
               log = root/"coverage.raw"
               if log.exists():
                   (folder/"coverage.log").write_text(clean(log.read_text(errors="replace")))

@@ -28,7 +28,7 @@ def verify_details(folder, report, category):
             if (len(records) != counts["total"] or passed != counts["passed"] or skipped != counts["skipped"]
                     or len({case["executionId"] for case in records}) != len(records)):
                 raise ValueError("Test case mismatch")
-        for phase in {"test":["test"],"build":["restore","build"],"coverage":[]}[category]:
+        for phase in {"test":["test"],"build":["restore","build"],"coverage":["coverage"]}[category]:
             if data["metadata"]["commands"][phase]["exitCode"] != 0:
                 raise ValueError("Command failed")
 

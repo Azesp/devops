@@ -40,3 +40,7 @@ The reviewed dispatch at 681d504 denied both candidates. Valid public platform d
 ## Reporting #60
 
 Add execution records and offline reporting to shared workflows. Raw TRX withheld. Run python3 reporting/embed_details.py after changing the payload. Requires Governance PR 227 and Sandbox acceptance before adoption.
+
+## Downloaded evidence
+
+The six-category candidate validation in run 51278555228 produced a 39-file bundle. Inspected the extracted JSON, HTML links, logs, production Cobertura and negative test evidence. Browser checks using isolated Chromium and the native records exercised offline search, filtering, timing sort, grouping and expandable rows at 390 pixels. The revised layout and coverage command capture require fresh CI. The independent container fixture failed with three HIGH findings. Do not mark the entire PR green. See docs/detailed-reporting.md for sequencing and remaining migration work.

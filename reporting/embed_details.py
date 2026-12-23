@@ -11,8 +11,8 @@ def embed(text, indent):
     for name in ("details.py", "ProjectLogger.cs"):
         payload = (base / "reporting" / name).read_text().rstrip()
         pattern = rf"(^ +cat > [^\n]*?/{re.escape(name)}. <<'SOURCE'\n).*?^ +SOURCE$"
-        text = re.sub(pattern, lambda m: m[1]+textwrap.indent(payload, " "*indent)
-+"\n"+" "*indent+"SOURCE", text, flags=re.M | re.S)
+        body = textwrap.indent(payload, " "*indent) + "\n" + " "*indent + "SOURCE"
+        text = re.sub(pattern, lambda m: m[1]+body, text, flags=re.M | re.S)
     return text
 
 
