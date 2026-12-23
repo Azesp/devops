@@ -35,8 +35,8 @@ jobs:
       solution: smoke-package/SmokePackage.csproj
       contract-ref: ${{ github.sha }}
   knowledge:
-    # Candidate validation only. This is not a downstream production pin.
-    uses: Azesp/azesp-governance/.github/workflows/project-knowledge.yml@aa87678ad168e4ef30028828d9da2192a560ae99
+    # Governance #227 regular merge, used only for producer integration validation.
+    uses: Azesp/azesp-governance/.github/workflows/project-knowledge.yml@05ab797f9740a4155999f44cb06e998bdcc165fc
   consolidate:
     needs: [build, test, coverage, quality, audit, sbom, knowledge]
     if: always()
@@ -65,6 +65,11 @@ jobs:
               for category in ("build","test","coverage"):
                   records = json.loads(bundle.read(f"reports/{category}/{category}-details.json"))["records"]
                   assert records and bundle.read(f"reports/{category}/{category}-report.md")
+              knowledge = json.loads(bundle.read("reports/knowledge/knowledge-details.json"))
+              assert knowledge["sha"] == summary["sha"]
+              assert knowledge["runId"] == os.environ["GITHUB_RUN_ID"]
+              assert knowledge["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+              assert "reports/knowledge/knowledge-details.json" in links
               assert summary["details"]["test"]["slowest"]
               assert summary["details"]["coverage"]["metrics"]["reports"][0]["lineMinimum"] == 100
           PY

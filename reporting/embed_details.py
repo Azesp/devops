@@ -22,3 +22,10 @@ if __name__ == "__main__":
         path.write_text(embed(path.read_text(), 10))
     path = base / "actions/dotnet-build/action.yml"
     path.write_text(embed(path.read_text(), 8))
+
+    path = workflows / "consolidated-report.yml"
+    prefix, rest = path.read_text().split("cat > reporting/consolidate.py <<'AZESP_PAYLOAD'\n", 1)
+    suffix = rest.split("          AZESP_PAYLOAD\n", 1)[1]
+    source = (base / "reporting/consolidate.py").read_text().rstrip()
+    path.write_text(prefix + "cat > reporting/consolidate.py <<'AZESP_PAYLOAD'\n"
+                    + textwrap.indent(source, " "*10) + "\n          AZESP_PAYLOAD\n" + suffix)

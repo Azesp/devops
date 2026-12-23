@@ -30,7 +30,62 @@ jobs:
           from pathlib import Path
           from validate_report import validate
 
+          # Required rule families in the Governance #227 contract. Extra rules are additive.
+          KNOWLEDGE_RULES = {"execution." + key for key in
+                             ("identity", "timing", "fixtures", "repository", "log", "reconcile")}
+          KNOWLEDGE_RULES.add("agents.discovery")
+          KNOWLEDGE_RULES.update("skill." + name for name in
+                                 ("Purpose", "End goal", "Capabilities", "Boundaries", "Discovery", "Continuation"))
+          KNOWLEDGE_RULES.update(prefix + name for prefix in ("document.", "links.") for name in
+                                 ("SKILL.md", "AGENTS.md", "README.md", "ARCHITECTURE.md", "DECISIONS.md",
+                                  "STATUS.md", "HANDOVER.md", "ROADMAP.md", "skills/README.md", "docs/README.md"))
+
+
+          def verify_knowledge(folder, report):
+              """Validate the reviewed knowledge producer before accepting strict bundles."""
+              filename = "knowledge-details.json"
+              if report["artifacts"] != [{"type": "json", "path": filename}]:
+                  raise ValueError("Unexpected knowledge artifacts")
+              data = json.loads((folder / filename).read_text())
+              for field, variable in (("repository", "GITHUB_REPOSITORY"), ("sha", "GITHUB_SHA"),
+                                      ("ref", "GITHUB_REF"), ("event", "GITHUB_EVENT_NAME"),
+                                      ("runId", "GITHUB_RUN_ID"), ("attempt", "GITHUB_RUN_ATTEMPT")):
+                  if not os.getenv(variable) or data.get(field) != os.environ[variable]:
+                      raise ValueError("Stale knowledge identity")
+              if data["event"] == "pull_request":
+                  if not os.getenv("PR_HEAD") or data.get("prHeadSha") != os.environ["PR_HEAD"]:
+                      raise ValueError("Stale knowledge PR head")
+              elif data.get("prHeadSha") or not data["omissions"].get("prHeadSha"):
+                  raise ValueError("Missing non-PR explanation")
+              if data["durationMs"] != report["durationMs"] or not data["omissions"].get("validatorOutput"):
+                  raise ValueError("Inconsistent knowledge metadata")
+              rules = data["rules"]
+              ids = {rule["id"] for rule in rules}
+              counts = report["summary"]
+              outcomes = [rule["outcome"] for rule in rules]
+              if (not ids or len(ids) != len(rules) or len(ids) != counts["total"]
+                      or not KNOWLEDGE_RULES <= ids
+                      or set(outcomes) - {"passed", "failed", "unavailable"}
+                      or outcomes.count("passed") != counts["passed"] or counts["skipped"]):
+                  raise ValueError("Inconsistent knowledge rule evidence")
+              if report["qualityGate"]["passed"]:
+                  elapsed = 0
+                  for phase in ("fixtures", "repository"):
+                      record = data["phases"][phase]
+                      if (data["checks"][phase] != "success" or record["outcome"] != "success"
+                              or type(record["exitCode"]) is not int or record["exitCode"] != 0
+                              or type(record["durationMs"]) is not int or record["durationMs"] < 0
+                              or not all(record.get(k) for k in ("command", "configuration", "startedUtc", "endedUtc"))):
+                          raise ValueError("Invalid knowledge phase")
+                      elapsed += record["durationMs"]
+                  if elapsed > report["durationMs"] or not all(data.get(k) for k in
+                          ("runnerOS", "architecture", "python", "validatorRevision", "startedUtc", "endedUtc")):
+                      raise ValueError("Incomplete knowledge execution")
+
+
           def verify_details(folder, report, category):
+              if category == "knowledge":
+                  return verify_knowledge(folder, report)
               if category not in ("build","test","coverage"):
                   return
               declared = {a["path"] for a in report["artifacts"]}
@@ -92,6 +147,8 @@ jobs:
                   target = f"reports/{name}/report.json"
                   if any(a["path"] == "index.html" for a in report["artifacts"]):
                       target = f"reports/{name}/index.html"
+                  elif name == "knowledge" and any(a["path"] == "knowledge-details.json" for a in report["artifacts"]):
+                      target = "reports/knowledge/knowledge-details.json"
                   detail = result["details"].get(name, report["summary"])
                   rows.append(f'<tr><th><a href="{target}">{name}</a></th><td>{report["status"]}</td>'
                               f'<td>{report["durationMs"]}</td><td><pre>{html.escape(json.dumps(detail, indent=2))}</pre></td></tr>')
@@ -337,6 +394,7 @@ jobs:
           merge-multiple: false
       - name: Aggregate evidence
         env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           REQUIRE_DETAILS: ${{ inputs.require-details }}
           EXPECTED: ${{ inputs.expected-categories }}
         run: |

@@ -42,3 +42,78 @@ class ConsolidationTests(unittest.TestCase):
 
     def test_empty(self):
         self.assertFalse(aggregate(self.root, ["dbdeploy"])["passed"])
+
+
+class KnowledgeContractTests(unittest.TestCase):
+    def setUp(self):
+        from consolidate import KNOWLEDGE_RULES
+        from unittest.mock import patch
+        import os
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        env = patch.dict(os.environ, REQUIRE_DETAILS="true", GITHUB_REPOSITORY="Azesp/example",
+                         GITHUB_REF="refs/pull/1/merge", GITHUB_EVENT_NAME="pull_request",
+                         PR_HEAD="b"*40, GITHUB_SHA="a"*40, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="1")
+        env.start()
+        self.addCleanup(env.stop)
+        stamp = "2026-01-01T00:00:00+00:00"
+        roles = ("fixtures", "repository")
+        self.data = dict(repository="Azesp/example", ref="refs/pull/1/merge", event="pull_request",
+                         sha="a"*40, prHeadSha="b"*40, runId="10", attempt="1", durationMs=100,
+                         startedUtc=stamp, endedUtc=stamp, validatorRevision="c"*40,
+                         runnerOS="Linux", architecture="X64", python="3.12.0",
+                         omissions={"validatorOutput":"withheld"},
+                         rules=[dict(id=k, outcome="passed") for k in sorted(KNOWLEDGE_RULES)],
+                         checks={name:"success" for name in roles},
+                         phases={name:dict(exitCode=0, durationMs=20, outcome="success",
+                                           startedUtc=stamp, endedUtc=stamp, command=["validator"],
+                                           configuration="offline") for name in roles})
+        self.report = json.loads((Path(__file__).parent / "examples/dbdeploy.json").read_text())
+        self.report.update(category="knowledge", runId="10",
+                           artifacts=[dict(type="json", path="knowledge-details.json")])
+        self.report["summary"].update(total=len(KNOWLEDGE_RULES), passed=len(KNOWLEDGE_RULES))
+
+    def collect(self):
+        (self.root / "report.json").write_text(json.dumps(self.report))
+        (self.root / "knowledge-details.json").write_text(json.dumps(self.data))
+        return aggregate(self.root, ["knowledge"])
+
+    def test_bound(self):
+        result = self.collect()
+        self.assertTrue(result["passed"])
+        self.assertIn("reports/knowledge/knowledge-details.json", render(result))
+
+    def test_stale(self):
+        for key in ("repository", "sha", "ref", "prHeadSha", "event", "runId", "attempt", "durationMs"):
+            original = self.data[key]
+            self.data[key] = "stale"
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.collect()
+            self.data[key] = original
+
+    def test_undeclared(self):
+        self.report["artifacts"] = []
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_missing_rule_even_with_adjusted_counts(self):
+        self.data["rules"].pop()
+        self.report["summary"].update(total=len(self.data["rules"]), passed=len(self.data["rules"]))
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_phase_exit(self):
+        self.data["phases"]["repository"]["exitCode"] = 1
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_duplicate(self):
+        self.data["rules"][0] = self.data["rules"][1]
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_unavailable(self):
+        self.data["rules"][0]["outcome"] = "unavailable"
+        with self.assertRaises(ValueError):
+            self.collect()

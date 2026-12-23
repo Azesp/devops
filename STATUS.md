@@ -44,3 +44,7 @@ Add execution records and offline reporting to shared workflows. Raw TRX withhel
 ## Downloaded evidence
 
 The six-category candidate validation in run 51278555228 produced a 39-file bundle. Inspected the extracted JSON, HTML links, logs, production Cobertura and negative test evidence. Browser checks using isolated Chromium and the native records exercised offline search, filtering, timing sort, grouping and expandable rows at 390 pixels. The revised layout and coverage command capture require fresh CI. The independent container fixture failed with three HIGH findings. Do not mark the entire PR green. See docs/detailed-reporting.md for sequencing and remaining migration work.
+
+## Governance #227 integration
+
+Codex interactive, owner-directed, run ID unavailable. Governance merged at 05ab797f9740a4155999f44cb06e998bdcc165fc. The seven-category validation now consumes this reviewed revision. Strict consolidation checks knowledge provenance, rules and phase evidence. The local reporting suite passed 63 tests. See DevOps #84 for current CI and artifact evidence. Independent acceptance and trusted publisher write verification remain pending.
