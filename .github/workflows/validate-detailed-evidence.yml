@@ -34,12 +34,15 @@ jobs:
     with:
       solution: smoke-package/SmokePackage.csproj
       contract-ref: ${{ github.sha }}
+  knowledge:
+    # Candidate validation only. This is not a downstream production pin.
+    uses: Azesp/azesp-governance/.github/workflows/project-knowledge.yml@aa87678ad168e4ef30028828d9da2192a560ae99
   consolidate:
-    needs: [build, test, coverage, quality, audit, sbom]
+    needs: [build, test, coverage, quality, audit, sbom, knowledge]
     if: always()
     uses: ./.github/workflows/consolidated-report.yml
     with:
-      expected-categories: build test coverage code-quality dependency-security sbom
+      expected-categories: build test coverage code-quality dependency-security sbom knowledge
       artifact-pattern: quality-report-*-${{ github.run_attempt }}
       require-details: true
   inspect:
@@ -54,10 +57,10 @@ jobs:
           import json, os, re, zipfile
           with zipfile.ZipFile("all-reports.zip") as bundle:
               summary = json.loads(bundle.read("summary.json"))
-              assert summary["passed"] and len(summary["reports"]) == 6
+              assert summary["passed"] and len(summary["reports"]) == 7
               assert summary["sha"] == os.environ["GITHUB_SHA"]
               links = re.findall('href="([^"]+)"', bundle.read("index.html").decode())
-              assert len(links) == 6 and all(link in bundle.namelist() for link in links)
+              assert len(links) == 7 and all(link in bundle.namelist() for link in links)
               assert not any(f.endswith((".binlog",".trx")) for f in bundle.namelist())
               for category in ("build","test","coverage"):
                   records = json.loads(bundle.read(f"reports/{category}/{category}-details.json"))["records"]
