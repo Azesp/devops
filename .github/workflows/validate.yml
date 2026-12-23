@@ -42,24 +42,34 @@ jobs:
           AZESP_TEST_FAILURE: '1'
         run: |
           set -euo pipefail
-          if dotnet test --project test-report-smoke/TestReportSmoke.csproj --report-trx --results-directory "$RUNNER_TEMP/negative"; then
+          if python3 -I reporting/details.py run test dotnet test --project test-report-smoke/TestReportSmoke.csproj --report-trx --results-directory "$RUNNER_TEMP/test-results"; then
             echo "Expected test failure"
             exit 1
           fi
           python3 - <<'PY'
           import os, pathlib, xml.etree.ElementTree as ET
-          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "negative").rglob("*.trx"))
+          reports = list((pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-results").rglob("*.trx"))
           assert reports, "Missing failure report"
           counters = ET.parse(reports[0]).getroot().find(".//{*}Counters")
           assert int(counters.attrib["failed"]) == 1
           assert int(counters.attrib["passed"]) == 1
           assert sum(1 for result in ET.parse(reports[0]).getroot().findall(".//{*}UnitTestResult") if result.attrib.get("outcome") in ("NotExecuted", "Skipped")) == 1
           PY
+          rc=0
+          TEST_OUTCOME=failure python3 -I reporting/details.py test || rc=$?
+          test "$rc" -eq 1
+          python3 - <<'PY'
+          import os, json, pathlib
+          folder = pathlib.Path(os.environ["RUNNER_TEMP"]) / "test-envelope"
+          report = json.loads((folder / "report.json").read_text())
+          assert not report["qualityGate"]["passed"] and report["findings"]
+          assert not list(folder.rglob("*.trx"))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: negative-test-results
-          path: ${{ runner.temp }}/negative/
+          path: ${{ runner.temp }}/test-envelope/
           if-no-files-found: error
           retention-days: 14
 

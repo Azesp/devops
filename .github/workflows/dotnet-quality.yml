@@ -39,7 +39,7 @@ jobs:
       - run: dotnet restore "$SOLUTION"
       - name: Analyze
         id: analyze
-        run: dotnet build "$SOLUTION" --no-restore -c Release -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -warnaserror -bl:"$RUNNER_TEMP/quality/build.binlog" -p:ErrorLog="$RUNNER_TEMP/quality/analyzers.sarif"
+        run: dotnet build "$SOLUTION" --no-restore -c Release -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -warnaserror -p:ErrorLog="$RUNNER_TEMP/quality/analyzers.sarif"
       - name: Verify formatting
         id: format
         if: success() || failure()
@@ -70,12 +70,20 @@ jobs:
           duration = max(0, time.time_ns() // 1000000 - int(start.read_text())) if start.exists() else 0
           version = sdk.read_text().strip() if sdk.exists() else "unknown"
           artifacts = []
+          violations = []
           source = root / "quality"
           for index, file in enumerate(sorted(source.rglob("*.json")) + sorted(source.rglob("*.sarif"))):
               name = f"evidence-{index}{file.suffix}"
+              if file.suffix == ".sarif":
+                  for run in json.loads(file.read_text()).get("runs", []):
+                      for result in run.get("results", []):
+                          rule = result.get("ruleId") or "ANALYZER"
+                          level = result.get("level")
+                          violations.append(dict(code=rule[:100],severity={"error":"high","warning":"medium"}.get(level,"info"),
+                                                 message="Inspect SARIF locations and rule help before rebuilding."))
               shutil.copyfile(file, output / name)
               artifacts.append({"type":"sarif" if file.suffix == ".sarif" else "json","path":name})
-          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet quality","version":version},"category":"code-quality","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":2,"passed":sum(checks),"failed":2-sum(checks),"skipped":0,"warnings":0},"findings":[],"artifacts":artifacts,"qualityGate":{"passed":passed}}
+          report = {"schemaVersion":"1.0","runId":os.environ["GITHUB_RUN_ID"],"tool":{"name":"dotnet quality","version":version},"category":"code-quality","status":"passed" if passed else "failed","durationMs":duration,"summary":{"total":2,"passed":sum(checks),"failed":2-sum(checks),"skipped":0,"warnings":sum(v["severity"]=="medium" for v in violations)},"findings":violations[:1000],"artifacts":artifacts,"qualityGate":{"passed":passed}}
           (output / "report.json").write_text(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Code quality gate failed")

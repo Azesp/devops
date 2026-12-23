@@ -121,6 +121,23 @@ jobs:
                       if len(diagnostic_codes) > 50:
                           lines.append("- Additional diagnostic codes in original report")
                       lines.extend(["", "Declared report files:"])
+                  extra = summary.get("details", {}).get(category, {})
+                  if category == "test":
+                      for item in extra.get("slowest", [])[:10]:
+                          name, ms = item.get("name"), item.get("durationMs")
+                          if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{1,99}",name) and type(ms) in (int,float) and 0 <= ms <= 86400000:
+                              lines.append(f"- Slow test `{name}` ({ms} ms)")
+                  if category == "coverage":
+                      for metric in extra.get("metrics", {}).get("reports", [])[:10]:
+                          for key in ("line","branch"):
+                              rate = metric.get(key+"Rate")
+                              if type(rate) in (int,float) and 0 <= rate <= 1:
+                                  lines.append(f"- {key} coverage {rate:.2%}")
+                      for label in ("line threshold violation", "branch threshold violation"):
+                          if label in extra.get("errors", []):
+                              lines.append("- "+label)
+                  if severity_counts["critical"]:
+                      lines.append(f'- Critical findings {severity_counts["critical"]}')
                   for file in files[:20]:
                       kind = file["type"]
                       if kind not in ("json", "html", "trx", "junit", "sarif", "cobertura", "other"):
@@ -147,7 +164,7 @@ jobs:
               rows = [f"| {category} | " + ("🟢 PASS" if reports.get(category) else "🔴 FAIL" if category in reports else "🟡 MISSING") + " | " + details.get(category, "— | — | — | — | — | —") + " |" for category in expected]
               valid = summary["passed"]
               sections = [report_sections[k] for k in expected if k in report_sections]
-          except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
+          except (AttributeError, ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
               rows = ["| Consolidated evidence | 🔴 INVALID OR MISSING | — | — | — | — | — | — |"]
           status = "🟢 PASS" if run["conclusion"] == "success" and valid else "🔴 FAIL"
           body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"

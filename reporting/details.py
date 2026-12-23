@@ -76,16 +76,22 @@ def trx(path, number):
         attrs = {} if method is None else method.attrib
         cls, name = attrs.get("className"), attrs.get("name")
         assembly = attrs.get("codeBase") or definition.get("storage")
+        directory = Path(assembly).parent if assembly else None
+        candidates = []
+        if directory and directory.is_relative_to(Path.cwd()) and "bin" in directory.parts:
+            source = Path(*directory.parts[:directory.parts.index("bin")])
+            if source.resolve().is_relative_to(Path.cwd()):
+                candidates = list(source.glob("*.csproj"))
         traits = [(p.findtext("{*}Key"), p.findtext("{*}Value")) for p in definition.findall(".//{*}Property")]
         categories = [p.get("TestCategory") for p in definition.findall(".//{*}TestCategoryItem")]
         message = result.findtext(".//{*}ErrorInfo/{*}Message")
         outcome = result.get("outcome", "Unknown")
         exception = re.match(r"([\w.]+Exception)\b", message or "")
         output = result.findtext(".//{*}StdOut")
-        rows.append(dict(id=f"{number}/{tid}/{eid}", testId=tid, executionId=eid,
+        rows.append(dict(id=f"{number}:{tid}:{eid}", testId=tid, executionId=eid,
                          name=result.get("testName"), qualified=f"{cls}.{name}" if cls and name else None,
                          description=definition.findtext("{*}Description") or dict(traits).get("Description"),
-                         project=definition.get("project"), assembly=re.split(r"[/\\]", assembly)[-1] if assembly else None,
+                         project=str(candidates[0]) if len(candidates)==1 else None, assembly=re.split(r"[/\\]", assembly)[-1] if assembly else None,
                          namespace=cls.rpartition(".")[0] if cls else None, className=cls, method=name,
                          categories=categories, traits=[list(pair) for pair in traits],
                          outcome=outcome, durationMs=milliseconds(result.get("duration")),
@@ -205,7 +211,7 @@ def build_events(path, success):
     for event in events[:-1]:
         if event["kind"] == "project" and type(event["success"]) is bool and event["durationMs"] >= 0:
             project = Path(event["project"])
-            if project.suffix.endswith("proj"):
+            if project.suffix.endswith("proj") and event.get("targets") in (None, "", "Build", "Rebuild"):
                 projects.append(dict(event, name=project.stem, assembly=project.name,
                                      outcome="Passed" if event["success"] else "Failed"))
         elif event["kind"] in ("warning", "error"):
@@ -271,6 +277,15 @@ def builds(root, meta):
                 projects.extend(items)
         except (OSError, ValueError, TypeError, KeyError):
             errors.append("Invalid MSBuild evidence for " + phase)
+    for project in projects:
+        path = Path(project["project"])
+        if not project.get("framework") and path.resolve().is_relative_to(Path.cwd()) and path.is_file():
+            try:
+                frameworks = {n.text for n in native(path).findall(".//TargetFramework") if not n.get("Condition")}
+                if len(frameworks) == 1:
+                    project["declaredFramework"] = frameworks.pop()
+            except (ValueError, ET.ParseError):
+                pass
     if not projects:
         errors.append("No project events")
     codes = Counter(r["kind"]+":"+str(r["code"]) for r in diagnostics)
@@ -288,12 +303,102 @@ def builds(root, meta):
                    dict(name="dotnet build", version=meta["sdk"]), sum(c["durationMs"] for c in meta["commands"].values()))
 
 
+
+def coverage_rows(xml, production):
+    rows, found = [], set()
+    for package in xml.findall("./packages/package"):
+        assembly = package.attrib["name"]
+        for cls in package.findall("./classes/class"):
+            name = cls.attrib["name"]
+            for node in [cls, *cls.findall("./methods/method")]:
+                lines, missed, branches = [], [], []
+                for line in node.findall("./lines/line"):
+                    number = int(line.attrib["number"])
+                    hits = int(line.attrib["hits"])
+                    if hits < 0 or number < 1:
+                        raise ValueError("Invalid line")
+                    (lines if hits else missed).append(number)
+                    if line.get("branch", "").lower() == "true":
+                        match = re.search(r"\((\d+)/(\d+)\)", line.attrib["condition-coverage"])
+                        if not match or int(match[1]) > int(match[2]):
+                            raise ValueError("Invalid branches")
+                        branches.append(dict(line=number, covered=int(match[1]), missed=int(match[2])-int(match[1])))
+                if lines or missed:
+                    found.add(assembly)
+                rows.append(dict(name=name if node is cls else name+"."+node.attrib["name"]+node.get("signature", ""),
+                                 assembly=assembly, namespace=name.rpartition(".")[0], className=name,
+                                 level="class" if node is cls else "method", source=cls.get("filename"),
+                                 covered=lines, uncovered=missed, branches=branches,
+                                 outcome="Incomplete" if missed or any(b["missed"] for b in branches) else "Covered"))
+    if not production.intersection(found):
+        raise ValueError("Production evidence missing")
+    return rows
+
+
+def coverage(root, meta):
+    project = Path(os.environ["PROJECT"])
+    folder = root / "coverage-envelope"
+    folder.mkdir(exist_ok=True)
+    errors, rows, reports, versions = [], [], [], []
+    if os.environ["COVERAGE_OUTCOME"] != "success" or os.environ["TEST_OUTCOME"] != "success":
+        errors.append("Coverage execution failed")
+    try:
+        assets = json.loads((project.parent/"obj/project.assets.json").read_text())
+        production = {k.split("/")[0] for k,v in assets["libraries"].items() if v["type"]=="project"}
+        versions = [k.split("/")[1] for k in assets["libraries"] if k.lower().startswith("coverlet.mtp/")]
+        if not versions:
+            errors.append("Missing Coverlet.MTP version")
+        for index, path in enumerate(sorted((root/"coverage").rglob("coverage.cobertura*.xml"))):
+            xml = native(path)
+            rows.extend(coverage_rows(xml, production))
+            name = f"coverage-{index}.xml"
+            metric = dict(report=name)
+            for kind in ("lines","branches"):
+                valid = int(xml.attrib[kind+"-valid"])
+                covered = int(xml.attrib[kind+"-covered"])
+                if not 0 <= covered <= valid or (kind=="lines" and not valid):
+                    raise ValueError("Invalid coverage")
+                rate = covered/valid if valid else None
+                label = "line" if kind=="lines" else "branch"
+                metric.update({kind+"Valid":valid,kind+"Covered":covered,label+"Rate":rate})
+                limit = os.getenv(label.upper()+"_MINIMUM","")
+                if limit:
+                    threshold = float(limit)
+                    metric[label+"Minimum"] = threshold
+                    if not 0 <= threshold <= 100 or rate is None or rate*100 < threshold:
+                        errors.append(label+" threshold violation")
+            reports.append(metric)
+            if clean(path.read_text()) == path.read_text():
+                (folder/name).write_bytes(path.read_bytes())
+            else:
+                errors.append("Unsafe coverage XML withheld")
+    except (ValueError, OSError, TypeError, KeyError, ET.ParseError):
+        errors.append("Invalid coverage or missing production assembly")
+    if not reports:
+        errors.append("Missing coverage")
+    metrics = dict(reports=reports)
+    save(folder, "metrics.json", metrics)
+    duration = root / "coverage-duration-ms"
+    log = root/"coverage.raw"
+    if log.exists():
+        (folder/"coverage.log").write_text(clean(log.read_text(errors="replace")))
+    else:
+        errors.append("Missing coverage log")
+    counts = dict(total=1, passed=int(not errors), failed=int(bool(errors)), skipped=0, warnings=0)
+    return publish(folder, "coverage", meta, metrics, rows, errors, counts,
+                   [dict(code="COVERAGE",severity="high",message=e) for e in errors],
+                   dict(name="Coverlet MTP", version=",".join(versions) or "unknown"),
+                   int(duration.read_text()) if duration.exists() else 0)
+
+
 def main():
     root = Path(os.environ["RUNNER_TEMP"])
     phase = sys.argv[1]
     if phase == "run":
         return execute(root, sys.argv[2], sys.argv[3:])
     meta = metadata(root)
+    if phase == "coverage":
+        return coverage(root, meta)
     if phase == "build":
         return builds(root, meta)
     if phase == "test":

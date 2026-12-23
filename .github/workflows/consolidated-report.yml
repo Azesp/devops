@@ -21,26 +21,52 @@ jobs:
           cat > reporting/consolidate.py <<'AZESP_PAYLOAD'
           import argparse
           import html
+          import os
           import json
           from pathlib import Path
           from validate_report import validate
-          
+
           def aggregate(root, expected):
-              reports = {}
+              reports, details = {}, {}
               for path in sorted(root.rglob("report.json")):
                   report = validate(path)
                   category = report["category"]
                   if category in reports:
                       raise ValueError("Duplicate report category: " + category)
+                  sidecar = path.parent / (category + "-summary.json")
+                  if sidecar.exists():
+                      data = json.loads(sidecar.read_text())
+                      metadata = data["metadata"]
+                      for field, key in (("sha","GITHUB_SHA"), ("run","GITHUB_RUN_ID"),
+                                         ("attempt","GITHUB_RUN_ATTEMPT"), ("repository","GITHUB_REPOSITORY")):
+                          if os.getenv(key) and metadata.get(field) != os.environ[key]:
+                              raise ValueError("Stale execution evidence")
+                      if report["runId"] != metadata["run"] or (data["status"] == "PASS") != report["qualityGate"]["passed"]:
+                          raise ValueError("Inconsistent sidecar")
+                      details[category] = {k:data[k] for k in ("metrics","slowest","errors")}
                   reports[category] = report
               missing = sorted(set(expected) - reports.keys())
               passed = bool(expected) and not missing and all(r["qualityGate"]["passed"] for r in reports.values())
-              return {"schemaVersion": "1.0", "passed": passed, "missing": missing, "reports": list(reports.values())}
-          
+              return {"schemaVersion": "1.0", "details": details, "repository": os.getenv("GITHUB_REPOSITORY"), "sha": os.getenv("GITHUB_SHA"), "passed": passed, "missing": missing, "reports": list(reports.values())}
+
           def render(result):
-              rows = "".join("<tr><td>" + html.escape(r["category"]) + "</td><td>" + html.escape(r["status"]) + "</td><td>" + str(r["qualityGate"]["passed"]) + "</td></tr>" for r in result["reports"])
-              return '<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineering quality report</title><h1>Engineering quality report</h1><p>Gate: ' + ("PASS" if result["passed"] else "FAIL") + "</p><p>Missing: " + html.escape(", ".join(result["missing"])) + "</p><table><thead><tr><th>Category</th><th>Status</th><th>Gate passed</th></tr></thead><tbody>" + rows + "</tbody></table></html>"
-          
+              rows = []
+              for report in result["reports"]:
+                  name = report["category"]
+                  target = f"reports/{name}/report.json"
+                  if any(a["path"] == "index.html" for a in report["artifacts"]):
+                      target = f"reports/{name}/index.html"
+                  detail = result["details"].get(name, report["summary"])
+                  rows.append(f'<tr><th><a href="{target}">{name}</a></th><td>{report["status"]}</td>'
+                              f'<td>{report["durationMs"]}</td><td><pre>{html.escape(json.dumps(detail, indent=2))}</pre></td></tr>')
+              status = "PASS" if result["passed"] else "FAIL"
+              return ('<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineering quality report</title>'
+                      f'<h1>Engineering quality · {status}</h1><p>{html.escape(str(result["repository"]))} {html.escape(str(result["sha"]))}</p>'
+                      f'<p>Missing: {html.escape(", ".join(result["missing"]))}</p>'
+                      '<p>Open the extracted engineering evidence archive for category links.</p>'
+                      '<table><thead><tr><th>Category</th><th>Status</th><th>Milliseconds</th><th>Metrics</th></tr></thead>'
+                      '<tbody>' + "".join(rows) + '</tbody></table></html>')
+
           if __name__ == "__main__":
               parser = argparse.ArgumentParser()
               parser.add_argument("--input", type=Path, required=True)

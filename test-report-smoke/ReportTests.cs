@@ -3,6 +3,8 @@ using Xunit;
 public class ReportTests
 {
     [Fact]
+    [Trait("Description", "Adding two and two returns four.")]
+    [Trait("Category", "Unit")]
     public void PassingTest() => Assert.Equal(4, 2 + 2);
 
     [Fact]
