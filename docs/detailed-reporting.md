@@ -14,3 +14,9 @@ On the refreshed 23-repository inventory, migrate the DevOps and Templates valid
 ## Alpine security fixture
 
 [Run 51282181021](https://github.com/Azesp/devops/actions/runs/51282181021/job/158412568922) verified the Alpine v3.25 SecDB fix for CVE-2026-124747 at 1.38.0-r12. The signed x86_64 repository offered 1.38.0-r13 for busybox, busybox-binsh and ssl_client. The simulated upgrade selected exactly those three packages on the existing 3.25.1 base. Use that digest in disposable validation, retain BusyBox GPL-2.0-only licensing and do not publish the resulting image. No application runtime or SDK changes. The normal scanner continues scanning the caller's exact remote digest. The validation-only job scans the complete upgraded image tar, verifies package inventory, and still fails on every HIGH or CRITICAL vulnerability.
+
+### Restricted diagnostics
+
+No destination is approved here for native TRX or MSBuild binary logs. Keep these on the disposable runner. Publish only the named sidecars and sanitized text through Actions for at most 14 days. Consolidation rejects native diagnostic references. Before any exception, require security approval of a private destination, reader list, encryption, expiration and access audit. Never put native evidence into a PR comment. Redaction is heuristic. Use non-sensitive fixture data and inspect output before sharing.
+
+Resolve referenced projects inside the workspace using evaluated Release MSBuild properties, including per-target assembly names. Record Coverlet include and exclude patterns and their affected assemblies. Partial type filters do not excuse missing assemblies. Require real production coverage after exclusions.

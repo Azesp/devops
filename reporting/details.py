@@ -1,5 +1,6 @@
 """Standard-library sidecars for native workflow evidence."""
 import html
+import fnmatch
 import json
 import os
 import re
@@ -9,7 +10,11 @@ from collections import Counter
 from pathlib import Path
 
 SENSITIVE = re.compile(
-    r"(?i)authorization|bearer |password|passwd|pwd\s*=|secret|api[_-]?key|token\s*[:=]|"
+    r"(?i)cookie\s*:|client[_-]?secret|user\s*id\s*=|database\s*=|host\s*=|signedurl|"
+    r"(?:email|phone|address|ssn|patient|username|full[_ -]?name|first[_ -]?name|last[_ -]?name)\s*[\"']?\s*[:=]|"
+    r"(?:access[_-]?token|refresh[_-]?token|session[_-]?id|sas[_-]?key|signature|credential)|"
+    r"AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.|"
+    r"authorization|bearer |password|passwd|pwd\s*=|secret|api[_-]?key|token\s*[:=]|"
     r"connectionstring|data source=|server=|accountkey|private key|://|@|github_pat_|"
     r"gh[pousr]_|AZESP_SYNTHETIC_|(?:/home/|/Users/|\\Users\\)|(?-i:[A-Z_]{3,})=\S|"
     r"\b(?:\d[ -]?){10,}\b|[a-z0-9+/=_-]{48,}"
@@ -24,14 +29,18 @@ def clean(value):
     value = value.replace(os.getcwd() + "/", "").replace(os.getcwd().lstrip("/") + "/", "")
     if os.getenv("RUNNER_TEMP"):
         value = value.replace(os.environ["RUNNER_TEMP"]+"/", "$RUNNER_TEMP/")
+    value = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", value)
+    if re.search(r"(?i)private key|(?:authorization|password|passwd|secret|token|bearer|credential|cookie)[^\n]{0,12}\n", value):
+        return "[withheld]"
     if "PRIVATE KEY" in value.upper():
         return "[withheld]"
-    return "\n".join("[withheld]" if SENSITIVE.search(line) else line for line in value.split("\n"))
+    return "\n".join("[withheld]" if SENSITIVE.search(line) or SENSITIVE.search(html.unescape(line))
+                     else line for line in value.split("\n"))
 
 
 def sanitize(data):
     if isinstance(data, dict):
-        return {k: sanitize(v) for k, v in data.items()}
+        return {clean(k): sanitize(v) for k, v in data.items()}
     if isinstance(data, list):
         return [sanitize(v) for v in data]
     return clean(data)
@@ -127,6 +136,7 @@ def save(folder, name, value):
 def render(folder, category, meta, metrics, rows, errors):
     folder.mkdir(exist_ok=True)
     rows = sanitize(rows)
+    metrics = sanitize(metrics)
     status = "FAIL" if errors else "PASS"
     slow = sorted((r for r in rows if r.get("durationMs") is not None),
                   key=lambda r: -r["durationMs"])[:10]
@@ -199,6 +209,11 @@ document.querySelector('#group').onclick=()=>sort(1);
 
 def publish(folder, category, meta, metrics, rows, errors, counts, findings, tool, duration):
     render(folder, category, meta, metrics, rows, errors)
+    allowed = {category+suffix for suffix in ("-summary.json","-details.json","-report.md","-report.html",".log")}
+    allowed.update(("index.html","summary.json","metrics.json","restore.log","report.json"))
+    if any(p.is_symlink() or not p.is_file() or (p.name not in allowed and not
+           (category=="coverage" and re.fullmatch(r"coverage-[0-9]+\.xml",p.name))) for p in folder.iterdir()):
+        raise ValueError("Unapproved evidence in publication directory")
     artifacts = [{"path": p.name, "type": {".json":"json", ".html":"html", ".xml":"cobertura"}.get(p.suffix,"other")}
                  for p in sorted(folder.iterdir()) if p.is_file() and p.name != "report.json"]
     save(folder, "report.json", dict(schemaVersion="1.0", runId=os.environ["GITHUB_RUN_ID"],
@@ -232,7 +247,7 @@ def tests(root, meta, duration, success):
     legacy = dict(total=len(rows), passed=counts["Passed"], failed=len(bad), notExecuted=skipped)
     save(folder, "summary.json", legacy)
     summary = dict(total=len(rows), passed=counts["Passed"], failed=len(bad), skipped=skipped, warnings=0)
-    return publish(folder, "test", meta, counts, rows, errors, summary, findings,
+    return publish(folder, "test", meta, sanitize(counts), rows, errors, summary, findings,
                    dict(name="dotnet test", version=meta["sdk"]), duration)
 
 
@@ -338,7 +353,7 @@ def builds(root, meta):
     summary = dict(total=len(projects), passed=len(projects)-failed, failed=failed, skipped=0, warnings=warnings)
     metrics = dict(uniqueProjects=len({p["project"] for p in projects}), restore=restore, compile=compile_status, compilerWarnings=warnings,
                    compilerErrors=len(diagnostics)-warnings, diagnosticCounts=codes, projectExecutions=summary)
-    save(folder, "metrics.json", metrics)
+    save(folder, "metrics.json", sanitize(metrics))
     findings = [dict(code=clean(r["code"] or "MSBUILD")[:100], severity="high" if r["kind"]=="error" else "medium",
                      message=clean(f'{r["project"]} {r["message"]}')[:400]) for r in diagnostics]
     return publish(folder, "build", meta, metrics, projects+diagnostics, errors, summary, findings,
@@ -377,6 +392,78 @@ def coverage_rows(xml, production):
     return rows
 
 
+def production_assemblies(project, assets):
+    """Resolve literal targets or evaluated MSBuild names for imported/conditional layouts."""
+    import subprocess
+    production = set()
+    for library in assets["libraries"].values():
+        if library["type"] != "project":
+            continue
+        relative = library.get("msbuildProject") or library.get("path")
+        if not relative:
+            raise ValueError("Project path unavailable")
+        source = (project.parent/relative.replace(chr(92), "/")).resolve()
+        if not source.is_relative_to(Path.cwd()) or not source.is_file() or source == project.resolve():
+            raise ValueError("Untrusted or missing project")
+        if source.suffix.lower() not in (".csproj",".fsproj",".vbproj"):
+            raise ValueError("Unsupported production project")
+        query = subprocess.run(["dotnet","msbuild",str(source),"-nologo","-property:Configuration=Release",
+                                "-getProperty:AssemblyName,IsTestProject,TargetFrameworks"],
+                               text=True, capture_output=True, timeout=45)
+        if query.returncode:
+            raise ValueError("Cannot evaluate project")
+        properties = json.loads(query.stdout)["Properties"]
+        if properties.get("IsTestProject","").lower()=="true":
+            continue
+        frameworks = properties.get("TargetFrameworks","").split(";")
+        for framework in frameworks:
+            name = properties["AssemblyName"]
+            if framework:
+                target = subprocess.run(["dotnet","msbuild",str(source),"-nologo","-property:Configuration=Release",
+                                         "-property:TargetFramework="+framework,"-getProperty:AssemblyName"],
+                                        text=True,capture_output=True,timeout=45)
+                if target.returncode:
+                    raise ValueError("Cannot evaluate target")
+                name = target.stdout.strip()
+            if not name or clean(name) != name:
+                raise ValueError("Missing assembly name")
+            production.add(name)
+    return production
+
+
+def exclusion_settings(settings, production, test_name):
+    options = settings.get("platformOptions",{}).get("Coverlet",{})
+    def split(key):
+        value = options.get(key,"")
+        values = value.split(",") if isinstance(value,str) else value
+        if not isinstance(values,list) or not all(isinstance(v,str) for v in values):
+            raise ValueError("Invalid coverage filter")
+        return [v.strip() for v in values if v.strip()]
+
+    exclusions, excluded = [], set()
+    include = split("include")
+    if include:
+        patterns = [re.fullmatch(r"\[([^\]]+)\](.+)", entry) for entry in include]
+        if not all(patterns):
+            raise ValueError("Invalid include filter")
+        excluded.update(name for name in production if not any(fnmatch.fnmatchcase(name, m[1]) for m in patterns))
+        exclusions.append(dict(pattern=clean(",".join(include)), assemblies=sorted(excluded), reason="Outside Coverlet include in testconfig.json"))
+    for key in ("exclude","excludeByAttribute","excludeByFile"):
+        for entry in split(key):
+            affected = []
+            if key == "exclude":
+                match = re.fullmatch(r"\[([^\]]+)\](.+)",entry)
+                if not match:
+                    raise ValueError("Invalid assembly filter")
+                if match[2]=="*":
+                    affected = sorted(name for name in production if fnmatch.fnmatchcase(name,match[1]))
+                    excluded.update(affected)
+            exclusions.append(dict(pattern=clean(entry), assemblies=affected, reason="Coverlet "+key+" in testconfig.json"))
+    if options.get("includeTestAssembly") is False:
+        exclusions.append(dict(pattern=test_name, assemblies=[test_name], reason="includeTestAssembly is false"))
+    return exclusions, excluded
+
+
 def coverage(root, meta):
     project = Path(os.environ["PROJECT"])
     folder = root / "coverage-envelope"
@@ -384,25 +471,20 @@ def coverage(root, meta):
     errors, rows, reports, versions = [], [], [], []
     if os.environ["COVERAGE_OUTCOME"] != "success" or os.environ["TEST_OUTCOME"] != "success":
         errors.append("Coverage execution failed")
+    import subprocess
+    exclusions, production, excluded = [], set(), set()
     try:
         assets = json.loads((project.parent/"obj/project.assets.json").read_text())
-        production = set()
-        for library in assets["libraries"].values():
-            if library["type"] != "project":
-                continue
-            source = (project.parent/library["msbuildProject"]).resolve()
-            if not source.is_relative_to(Path.cwd()) or not source.is_file():
-                continue
-            definition = native(source)
-            if any(n.text and n.text.lower()=="true" for n in definition.iter("IsTestProject")):
-                continue
-            production.add(definition.findtext(".//AssemblyName") or source.stem)
+        production = production_assemblies(project, assets)
+        config = project.parent/"testconfig.json"
+        settings = json.loads(config.read_text()) if config.exists() else {}
+        exclusions, excluded = exclusion_settings(settings, production, project.stem)
         versions = [k.split("/")[1] for k in assets["libraries"] if k.lower().startswith("coverlet.mtp/")]
         if not versions:
             errors.append("Missing Coverlet.MTP version")
         for index, path in enumerate(sorted((root/"coverage").rglob("coverage.cobertura*.xml"))):
             xml = native(path)
-            rows.extend(coverage_rows(xml, production))
+            rows.extend(coverage_rows(xml, production - excluded))
             name = f"coverage-{index}.xml"
             metric = dict(report=name)
             for kind in ("lines","branches"):
@@ -424,11 +506,11 @@ def coverage(root, meta):
             values = [value for node in xml.iter() for key,value in node.attrib.items()
                       if not (node is xml and key=="timestamp" and value.isdigit())]
             values.extend(xml.itertext())
-            if all(not SENSITIVE.search(v.replace(str(Path.cwd()).lstrip("/")+"/","")) for v in values) and "<!--" not in path.read_text():
+            if all(not SENSITIVE.search(v.replace(str(Path.cwd()).lstrip("/")+"/","")) for v in values) and not re.search(r"<!--|<\?(?!xml )",path.read_text()):
                 (folder/name).write_bytes(path.read_bytes())
             else:
                 errors.append("Unsafe coverage XML withheld")
-    except (ValueError, OSError, TypeError, KeyError, ET.ParseError):
+    except (ValueError, OSError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired, ET.ParseError):
         errors.append("Invalid coverage or missing production assembly")
     if not reports:
         errors.append("Missing coverage")
@@ -442,19 +524,14 @@ def coverage(root, meta):
             group["missed"] += len(row["uncovered"])
             group["branchesCovered"] += sum(b["covered"] for b in row["branches"])
             group["branchesMissed"] += sum(b["missed"] for b in row["branches"])
-    config = project.parent/"testconfig.json"
-    exclusions = None
-    if config.is_file():
-        try:
-            options = json.loads(config.read_text()).get("platformOptions",{}).get("Coverlet",{})
-            exclusions = [dict(pattern=clean(pattern), reason="Project Coverlet exclude setting")
-                          for pattern in options.get("exclude","").split(",") if pattern]
-            if options.get("includeTestAssembly") is False:
-                exclusions.append(dict(pattern=clean(project.stem), reason="includeTestAssembly is false"))
-        except (ValueError, AttributeError):
-            errors.append("Invalid exclusion settings")
-    metrics = dict(reports=reports, groups=groups, exclusions=exclusions)
-    save(folder, "metrics.json", metrics)
+    observed = {row["assembly"] for row in rows}
+    missing = sorted(production - excluded - observed)
+    if missing:
+        errors.append("Referenced production assembly missing")
+    if excluded & observed:
+        errors.append("Excluded assembly present")
+    metrics = dict(reports=reports, groups=groups, exclusions=exclusions, missingAssemblies=missing)
+    save(folder, "metrics.json", sanitize(metrics))
     duration = root / "coverage-duration-ms"
     cmd = root/"coverage.command"
     if cmd.is_file():

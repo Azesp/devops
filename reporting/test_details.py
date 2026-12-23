@@ -61,3 +61,35 @@ class StrictMigration(unittest.TestCase):
         from consolidate import verify_details
         with self.assertRaises(ValueError):
             verify_details(Path("."), dict(artifacts=[]), "test")
+
+class PublicationTests(unittest.TestCase):
+    def test_sensitive(self):
+        for prefix in ("Authorization:\n", "session_id=", "Email: ", "Phone: ", "ENV_VALUE=", "https://", "Password=", "Bearer ", "user&#64;"):
+            self.assertNotIn("canary", clean(prefix+"canary"))
+
+    def test_filters(self):
+        from details import exclusion_settings
+        opts = dict(include="[A*]*", exclude=["[A2]*","[A1]Partial"], includeTestAssembly=False)
+        rows, removed = exclusion_settings({"platformOptions":{"Coverlet":opts}}, {"A1","A2","B"}, "Tests")
+        self.assertEqual(removed, {"A2","B"})
+        self.assertTrue(all(row["reason"] for row in rows))
+        opts["exclude"] = "invalid"
+        with self.assertRaises(ValueError):
+            exclusion_settings({"platformOptions":{"Coverlet":opts}}, {"A"}, "Tests")
+
+    def test_layout(self):
+        from details import production_assemblies
+        from unittest.mock import patch, Mock
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=".") as root, patch("subprocess.run") as run:
+            project = Path(root)/"tests"/"Suite.csproj"
+            project.parent.mkdir()
+            (Path(root)/"App.csproj").touch()
+            lib = dict(type="project",msbuildProject="../App.csproj")
+            assets = dict(libraries={"App":lib})
+            run.side_effect = [Mock(returncode=0,stdout=s) for s in ('{"Properties":{"TargetFrameworks":"net9.0;net10.0","AssemblyName":"App"}}',"First","Second")]
+            self.assertEqual(production_assemblies(project,assets), {"First","Second"})
+            lib["msbuildProject"] = "/missing.csproj"
+            with self.assertRaises(ValueError):
+                production_assemblies(project,assets)

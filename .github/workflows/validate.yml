@@ -69,7 +69,15 @@ jobs:
         if: always()
         with:
           name: negative-test-results
-          path: ${{ runner.temp }}/test-envelope/
+          path: |
+            ${{ runner.temp }}/test-envelope/test-summary.json
+            ${{ runner.temp }}/test-envelope/test-details.json
+            ${{ runner.temp }}/test-envelope/test-report.html
+            ${{ runner.temp }}/test-envelope/test-report.md
+            ${{ runner.temp }}/test-envelope/test.log
+            ${{ runner.temp }}/test-envelope/index.html
+            ${{ runner.temp }}/test-envelope/report.json
+            ${{ runner.temp }}/test-envelope/summary.json
           if-no-files-found: error
           retention-days: 14
 

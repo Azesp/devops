@@ -362,6 +362,8 @@ jobs:
                   raise SystemExit("Unvalidated report")
               files.append((report_path, "reports/" + report["category"] + "/report.json"))
               for artifact in report["artifacts"]:
+                  if artifact.get("type")=="trx" or artifact["path"].lower().endswith((".trx",".binlog")):
+                      raise SystemExit("Restricted diagnostic evidence cannot enter this archive")
                   target = (report_path.parent / artifact["path"]).resolve()
                   if not target.is_relative_to(report_path.parent.resolve()) or not target.is_file():
                       raise SystemExit("Invalid artifact path")
