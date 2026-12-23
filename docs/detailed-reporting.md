@@ -24,3 +24,17 @@ Resolve referenced projects inside the workspace using evaluated Release MSBuild
 ### Knowledge producer compatibility
 
 For seven-category strict consolidation, pair the knowledge job with Governance merge `05ab797f9740a4155999f44cb06e998bdcc165fc` or a reviewed compatible revision. The envelope stays at v1. The linked knowledge-details.json must identify the same repository, event, ref, tested SHA, PR head when applicable, run and attempt. Required rules from Governance #227 must be present once. Extra rules are allowed if counts reconcile. Passing reports require successful measured phases. The extracted dashboard links directly to these details. Older callers retain the default non-strict contract until the coordinated switch. Roll back the workflow set together if validation fails.
+
+### Strict evidence and publisher migration for #84
+
+Use matching reviewed producers, consolidator and publisher. Keep the report.json v1 envelope. Strict mode requires Governance #227's validator checkout fec8303fa77b1083440b300e3a828627bc8f77b2 independently of its workflow merge. A validator upgrade requires a reviewed compatibility change. PR metadata must contain the triggering head, distinct from the tested merge SHA. Push and manual runs have no PR head. The detailed coverage producer declares productionAssemblies and tags each row with its report. Regenerate earlier strict archives from execution. Legacy non-strict readers retain the previous path.
+
+Build totals count project executions separately from distinct paths. A skipped command supplies no project execution. Count diagnostics once and verify per-project counts without summing overlapping durations. For coverage, compute each XML total from class-level assembly, source and line keys. Methods are descriptive. Exact repeated observations count once in a group, conflicting observations fail. Each native report must independently meet configured thresholds. Zero branches have no rate and cannot satisfy a configured branch minimum.
+
+Consolidated summaries add identityVersion 1, runId, attempt and prHead alongside repository and sha. Upgrade consolidation first and rerun before switching the publisher. The revised publisher rejects legacy or mismatched evidence. For an open PR it checks the live test merge, source run head and base, workflow, attempt and artifact ownership, then rechecks before writing. A base change or unavailable merge requires fresh verification. Roll back matched pins together.
+
+### DEV-84-06 release decision
+
+The owner and security reviewer must authorize a trusted default-branch caller in a disposable repository with the independently reviewed immutable publisher revision. If this cannot precede merge, authorize a staged validation release only. Keep production adoption blocked. Never give PR-head code a write token. Use workflow_run after a same-repository pull_request, read-only contents and actions, and pull-requests write only for the publisher. No checkout in the write job.
+
+On a fresh test PR verify one github-actions[bot] marker after the successful source run. Rerun and read back the same comment ID, single marker, exact head, attempt, status and artifact links. Exercise failed and missing evidence, stale head and attempt, fork rejection and recovery. Record run URLs, comment permalink, read-back results and effective permissions in #60. Require independent acceptance before adoption. Stop on an unexpected write or duplicate.

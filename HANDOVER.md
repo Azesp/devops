@@ -52,3 +52,7 @@ At ce78ae8, DevOps run 51277000659 showed xunit.v3 4.0.4 and the TRX extension 2
 ## Single active PR checkpoint
 
 Resume DevOps #84 only until accepted and merged or explicitly blocked under central Governance #90. Verify the seven-category archive against Governance #227 and the current run, and inspect the current Trivy archive. The earlier BusyBox finding was addressed in d04e584735e5208f62c3bfe744b0b884e30e41b8. Keep the scanner enabled. Run python3 reporting/embed_details.py after consolidator changes. Request independent exact-head review. Keep all downstream adoption parked.
+
+## #84 reviewer follow-up
+
+Review the exact head, inspect the real bundle mutation job and negative build archive, then follow docs/detailed-reporting.md for DEV-84-06. Confirm the owner and security decision before a trusted bot test. Intercepted publisher writes cannot establish live acceptance. Keep all other implementation PRs parked.

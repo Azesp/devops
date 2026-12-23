@@ -61,7 +61,7 @@ class KnowledgeContractTests(unittest.TestCase):
         roles = ("fixtures", "repository")
         self.data = dict(repository="Azesp/example", ref="refs/pull/1/merge", event="pull_request",
                          sha="a"*40, prHeadSha="b"*40, runId="10", attempt="1", durationMs=100,
-                         startedUtc=stamp, endedUtc=stamp, validatorRevision="c"*40,
+                         startedUtc=stamp, endedUtc=stamp, validatorRevision="fec8303fa77b1083440b300e3a828627bc8f77b2",
                          runnerOS="Linux", architecture="X64", python="3.12.0",
                          omissions={"validatorOutput":"withheld"},
                          rules=[dict(id=k, outcome="passed") for k in sorted(KNOWLEDGE_RULES)],
@@ -117,3 +117,18 @@ class KnowledgeContractTests(unittest.TestCase):
         self.data["rules"][0]["outcome"] = "unavailable"
         with self.assertRaises(ValueError):
             self.collect()
+
+    def test_validator_revision(self):
+        for revision in ("0"*40, "d"*40, None, "bad"):
+            self.data["validatorRevision"] = revision
+            with self.assertRaises(ValueError):
+                self.collect()
+        del self.data["validatorRevision"]
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_additive_rule(self):
+        self.data["rules"].append(dict(id="future", outcome="passed"))
+        for key in ("total","passed"):
+            self.report["summary"][key] += 1
+        self.assertTrue(self.collect()["passed"])

@@ -1,9 +1,15 @@
 import argparse
+import math
+import re
+from collections import Counter
 import html
 import os
 import json
 from pathlib import Path
 from validate_report import validate
+
+# Governance merge 05ab797 selects this separate, immutable validator checkout.
+KNOWLEDGE_VALIDATOR = "fec8303fa77b1083440b300e3a828627bc8f77b2"
 
 # Required rule families in the Governance #227 contract. Extra rules are additive.
 KNOWLEDGE_RULES = {"execution." + key for key in
@@ -22,6 +28,9 @@ def verify_knowledge(folder, report):
     if report["artifacts"] != [{"type": "json", "path": filename}]:
         raise ValueError("Unexpected knowledge artifacts")
     data = json.loads((folder / filename).read_text())
+    if data.get("validatorRevision") != KNOWLEDGE_VALIDATOR:
+        raise ValueError("Unapproved knowledge validator")
+    check_head(data.get("prHeadSha"))
     for field, variable in (("repository", "GITHUB_REPOSITORY"), ("sha", "GITHUB_SHA"),
                             ("ref", "GITHUB_REF"), ("event", "GITHUB_EVENT_NAME"),
                             ("runId", "GITHUB_RUN_ID"), ("attempt", "GITHUB_RUN_ATTEMPT")):
@@ -58,6 +67,97 @@ def verify_knowledge(folder, report):
             raise ValueError("Incomplete knowledge execution")
 
 
+def check_head(head):
+    if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+        if not valid_sha(head) or head != os.environ.get("PR_HEAD"):
+            raise ValueError("Unverified PR head")
+    elif os.getenv("PR_HEAD") or head is not None:
+        raise ValueError("Unexpected PR head")
+
+
+def valid_sha(value):
+    return isinstance(value, str) and re.fullmatch(r"(?!0{40}$)[0-9a-f]{40}", value)
+
+
+def number(value):
+    return type(value) in (float, int) and math.isfinite(value) and value >= 0
+
+
+def verify_build(records, metrics, report, commands):
+    projects, codes, diagnostics = [], Counter(), Counter()
+    for row in records:
+        kind = row["kind"]
+        path = row["project"]
+        if kind == "project":
+            if (not isinstance(path, str) or not path or not Path(path).suffix.endswith("proj")
+                    or not row["name"] or not number(row["durationMs"])
+                    or type(row["success"]) is not bool
+                    or row["outcome"] != ("Passed" if row["success"] else "Failed")):
+                raise ValueError("Invalid project execution")
+            projects.append(row)
+        elif kind in ("error", "warning") and row["outcome"] == kind and isinstance(row["message"], str):
+            codes[kind + ":" + str(row["code"])] += 1
+            diagnostics[path, kind] += 1
+        else:
+            raise ValueError("Unexpected build record")
+    for row in projects:
+        for kind, key in (("warning","projectWarnings"), ("error","projectErrors")):
+            if type(row[key]) is not int or row[key] != diagnostics[row["project"], kind]:
+                raise ValueError("Project diagnostic mismatch")
+    passed = sum(p["success"] for p in projects)
+    errors = sum(n for (_, k), n in diagnostics.items() if k == "error")
+    warnings = sum(diagnostics.values()) - errors
+    summary = dict(total=len(projects), passed=passed, failed=len(projects)-passed,
+                   skipped=0, warnings=warnings)
+    expected = dict(projectExecutions=summary, uniqueProjects=len({p["project"] for p in projects}),
+                    compilerWarnings=warnings, compilerErrors=errors, diagnosticCounts=dict(codes))
+    for phase, key in (("restore","restore"), ("build","compile")):
+        command = commands.get(phase)
+        expected[key] = "skipped" if command is None else ("success" if command["exitCode"] == 0 else "failure")
+    if (json.dumps(metrics, sort_keys=True) != json.dumps(expected, sort_keys=True)
+            or report["summary"] != summary
+            or report["durationMs"] != sum(c["durationMs"] for c in commands.values())):
+        raise ValueError("Build metrics disagree with execution")
+    if report["qualityGate"]["passed"] and (not projects or errors or summary["failed"]):
+        raise ValueError("Failed build reported as passing")
+
+
+def verify_coverage(folder, records, metrics, report):
+    from details import coverage_rows, coverage_totals, coverage_groups, native, observed_classes
+    production = set(metrics["productionAssemblies"])
+    excluded = {name for rule in metrics["exclusions"] for name in rule["assemblies"]}
+    expected = production - excluded
+    files = {a["path"] for a in report["artifacts"] if a["type"] == "cobertura"}
+    if not expected or not files or metrics["missingAssemblies"] or report["summary"] != dict(
+            total=1, passed=1, failed=0, skipped=0, warnings=0):
+        raise ValueError("Invalid coverage manifest")
+    reconstructed = []
+    for index, metric in enumerate(metrics["reports"]):
+        filename = metric["report"]
+        if filename != f"coverage-{index}.xml" or filename not in files:
+            raise ValueError("Unbound coverage XML")
+        files.remove(filename)
+        xml = native(folder / filename)
+        rows = coverage_rows(xml, expected)
+        counts = coverage_totals(rows, xml)
+        for key, count in counts.items():
+            if type(metric[key]) is not int or count != metric[key]:
+                raise ValueError("Coverage count mismatch")
+        for kind in ("line", "branch"):
+            valid = counts[kind+"sValid"]
+            rate = counts[kind+"sCovered"]/valid if valid else None
+            limit = metric.get(kind+"Minimum")
+            if rate != metric[kind+"Rate"] or (limit is not None and (
+                    not number(limit) or limit > 100 or rate is None or rate*100 < limit)):
+                raise ValueError("Coverage rate or gate mismatch")
+        for row in rows:
+            row["report"] = filename
+        reconstructed.extend(rows)
+    if (files or records != reconstructed or observed_classes(records) != expected
+            or coverage_groups(records) != metrics["groups"]):
+        raise ValueError("Coverage records disagree with native production evidence")
+
+
 def verify_details(folder, report, category):
     if category == "knowledge":
         return verify_knowledge(folder, report)
@@ -73,9 +173,18 @@ def verify_details(folder, report, category):
     records = data.pop("records")
     if data != json.loads((folder/(category+"-summary.json")).read_text()) or not isinstance(records,list):
         raise ValueError("Inconsistent details")
+    check_head(data["metadata"].get("prHead"))
+    commands = data["metadata"]["commands"]
+    for command in commands.values():
+        if type(command["exitCode"]) is not int or not number(command["durationMs"]):
+            raise ValueError("Invalid command evidence")
+    if category == "build":
+        verify_build(records, data["metrics"], report, commands)
     if report["qualityGate"]["passed"]:
         if not records or data["errors"] or data["status"] != "PASS":
             raise ValueError("Empty successful evidence")
+        if category == "coverage":
+            verify_coverage(folder, records, data["metrics"], report)
         if category == "test":
             counts = report["summary"]
             passed = sum(case["outcome"] == "Passed" for case in records)
@@ -113,7 +222,9 @@ def aggregate(root, expected):
         reports[category] = report
     missing = sorted(set(expected) - reports.keys())
     passed = bool(expected) and not missing and all(r["qualityGate"]["passed"] for r in reports.values())
-    return {"schemaVersion": "1.0", "details": details, "repository": os.getenv("GITHUB_REPOSITORY"), "sha": os.getenv("GITHUB_SHA"), "passed": passed, "missing": missing, "reports": list(reports.values())}
+    return {"schemaVersion": "1.0", "identityVersion": 1, "runId": os.getenv("GITHUB_RUN_ID"),
+            "attempt": os.getenv("GITHUB_RUN_ATTEMPT"), "prHead": os.getenv("PR_HEAD") or None,
+            "details": details, "repository": os.getenv("GITHUB_REPOSITORY"), "sha": os.getenv("GITHUB_SHA"), "passed": passed, "missing": missing, "reports": list(reports.values())}
 
 def render(result):
     rows = []

@@ -48,3 +48,7 @@ The six-category candidate validation in run 51278555228 produced a 39-file bund
 ## Governance #227 integration
 
 Codex interactive, owner-directed, run ID unavailable. Governance merged at 05ab797f9740a4155999f44cb06e998bdcc165fc. The seven-category validation now consumes this reviewed revision. Strict consolidation checks knowledge provenance, rules and phase evidence. The local reporting suite passed 63 tests. See DevOps #84 for current CI and artifact evidence. Independent acceptance and trusted publisher write verification remain pending.
+
+## Independent review corrections for DevOps #84
+
+Codex interactive, owner-directed, run ID unavailable. DEV-84-01 through 05 add strict validator and PR binding, build and native XML reconciliation, and publisher provenance checks. 73 local reporting tests passed. DEV-84-06 remains a trusted live execution decision. No production adoption.

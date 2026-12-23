@@ -93,3 +93,47 @@ class PublicationTests(unittest.TestCase):
             lib["msbuildProject"] = "/missing.csproj"
             with self.assertRaises(ValueError):
                 production_assemblies(project,assets)
+
+class CoverageIntegrity(unittest.TestCase):
+    def sample(self):
+        return ET.fromstring('<coverage lines-valid="1" lines-covered="1" branches-valid="2" branches-covered="1">'
+            '<packages><package name="App"><classes><class name="A.C" filename="C.cs">'
+            '<methods><method name="M"><lines><line number="1" hits="1"/></lines></method></methods>'
+            '<lines><line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/>'
+            '</lines></class></classes></package></packages></coverage>')
+
+    def test_repeated_reports_and_methods(self):
+        from details import coverage_totals, coverage_groups
+        xml = self.sample()
+        rows = coverage_rows(xml, {"App"})
+        counts = coverage_totals(rows+rows, xml)
+        self.assertEqual(counts, dict(linesValid=1, linesCovered=1, branchesValid=2, branchesCovered=1))
+        self.assertEqual(coverage_groups(rows+rows)["App"]["covered"], 1)
+
+    def test_falsified_totals(self):
+        from details import coverage_totals
+        xml = self.sample()
+        xml.find(".//class/lines/line").set("hits", "0")
+        with self.assertRaises(ValueError):
+            coverage_totals(coverage_rows(xml, {"App"}), xml)
+
+    def test_method_only(self):
+        xml = self.sample()
+        xml.find(".//class/lines").clear()
+        with self.assertRaises(ValueError):
+            coverage_rows(xml, {"App"})
+
+    def test_conflicting_observations(self):
+        from details import coverage_groups
+        rows = coverage_rows(self.sample(), {"App"})
+        with self.assertRaises(ValueError):
+            coverage_groups(rows+[dict(rows[0], covered=[], uncovered=[1])])
+
+    def test_push_head(self):
+        import os
+        from consolidate import check_head
+        from unittest.mock import patch
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="push", PR_HEAD=""):
+            check_head(None)
+            with self.assertRaises(ValueError):
+                check_head("a"*40)

@@ -52,6 +52,21 @@ jobs:
           latest = api(f"repos/{repo}/actions/runs/{run['id']}")
           if latest["run_attempt"] != run["run_attempt"] or latest["status"] != "completed" or latest["path"] != os.environ["EXPECTED_PATH"]:
               raise SystemExit("Stale attempt or unexpected workflow path")
+          def trusted(source, pull):
+              links = source.get("pull_requests") or []
+              merge = pull.get("merge_commit_sha") or ""
+              return (source.get("event") == "pull_request" and source.get("head_repository", {}).get("full_name") == repo
+                      and source["id"] == run["id"] and source["run_attempt"] == run["run_attempt"]
+                      and source["head_sha"] == run["head_sha"] and source["status"] == "completed"
+                      and source["path"] == os.environ["EXPECTED_PATH"]
+                      and source["conclusion"] == run["conclusion"]
+                      and len(links) == 1 and links[0]["number"] == number
+                      and links[0]["head"]["sha"] == pull["head"]["sha"] == run["head_sha"]
+                      and links[0]["base"]["sha"] == pull["base"]["sha"]
+                      and pull["state"] == "open" and pull["head"]["repo"]["full_name"] == repo
+                      and re.fullmatch(r"(?!0{40}$)[a-f0-9]{40}", merge) and merge != run["head_sha"])
+          if not trusted(latest, pr):
+              raise SystemExit("Source or tested merge unverifiable")
           expected = os.environ["EXPECTED_CATEGORIES"].split()
           if not expected or len(expected) != len(set(expected)) or any(not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", x) for x in expected):
               raise SystemExit("Invalid expected categories")
@@ -65,6 +80,9 @@ jobs:
               artifacts = [a for a in inventory if a["name"] == f"consolidated-quality-{run['run_attempt']}" and not a["expired"]]
               if len(artifacts) != 1 or not 0 < artifacts[0]["size_in_bytes"] <= 4000000:
                   raise ValueError("Missing or oversized artifact")
+              origin = artifacts[0]["workflow_run"]
+              if origin["id"] != run["id"] or origin["head_sha"] != run["head_sha"]:
+                  raise ValueError("Artifact provenance mismatch")
               raw = subprocess.check_output(["gh", "api", f"repos/{repo}/actions/artifacts/{artifacts[0]['id']}/zip"])
               if len(raw) > 4000000:
                   raise ValueError("Oversized archive")
@@ -75,6 +93,11 @@ jobs:
                   summary = json.loads(z.read(members[0]))
               if summary["schemaVersion"] != "1.0" or type(summary["passed"]) is not bool:
                   raise ValueError("Invalid summary")
+              if (type(summary.get("identityVersion")) is not int or summary["identityVersion"] != 1
+                      or summary["repository"] != repo or summary["sha"] != pr["merge_commit_sha"]
+                      or summary["prHead"] != run["head_sha"] or summary["runId"] != str(run["id"])
+                      or summary["attempt"] != str(run["run_attempt"])):
+                  raise ValueError("Summary provenance mismatch")
               reports = {}
               details = {}
               report_sections = {}
@@ -202,7 +225,7 @@ jobs:
               raise SystemExit("Duplicate bot comments require review")
           latest = api(f"repos/{repo}/actions/runs/{run['id']}")
           current = api(f"repos/{repo}/pulls/{number}")
-          if latest["run_attempt"] != run["run_attempt"] or current["state"] != "open" or current["head"]["sha"] != run["head_sha"]:
+          if not trusted(latest, current) or current["merge_commit_sha"] != pr["merge_commit_sha"]:
               raise SystemExit("Source changed before publication")
           if owned:
               previous = re.search(r"/actions/runs/(\d+)", owned[0]["body"])

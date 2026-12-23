@@ -408,6 +408,51 @@ jobs:
 
 
 
+          def coverage_totals(rows, xml=None):
+              """Count once per assembly/source/line within one report, never per method."""
+              seen = {}
+              for row in rows:
+                  if row["level"] != "class":
+                      continue
+                  branches = {b["line"]: (b["covered"], b["missed"]) for b in row["branches"]}
+                  if len(branches) != len(row["branches"]):
+                      raise ValueError("Duplicate branch evidence")
+                  for hit, numbers in ((True, row["covered"]), (False, row["uncovered"])):
+                      for line in numbers:
+                          key = (row["assembly"], row["source"] or row["className"], line)
+                          value = (hit, *branches.get(line, (0, 0)))
+                          if seen.setdefault(key, value) != value:
+                              raise ValueError("Conflicting line evidence")
+              totals = dict(linesValid=len(seen), linesCovered=sum(v[0] for v in seen.values()),
+                            branchesValid=sum(v[1]+v[2] for v in seen.values()),
+                            branchesCovered=sum(v[1] for v in seen.values()))
+              if xml is not None:
+                  for kind in ("lines", "branches"):
+                      for field in ("valid", "covered"):
+                          if int(xml.attrib[kind+"-"+field]) != totals[kind+field.title()]:
+                              raise ValueError("Cobertura totals disagree with class lines")
+              return totals
+
+
+          def coverage_groups(rows):
+              groups = {}
+              for row in rows:
+                  if row["level"] == "class":
+                      for key in (row["assembly"], row["assembly"]+":"+row["namespace"]):
+                          groups.setdefault(key, []).append(row)
+              result = {}
+              for key, items in groups.items():
+                  counts = coverage_totals(items)
+                  result[key] = dict(covered=counts["linesCovered"], missed=counts["linesValid"]-counts["linesCovered"],
+                                     branchesCovered=counts["branchesCovered"],
+                                     branchesMissed=counts["branchesValid"]-counts["branchesCovered"])
+              return result
+
+
+          def observed_classes(rows):
+              return {r["assembly"] for r in rows if r["level"] == "class" and (r["covered"] or r["uncovered"])}
+
+
           def coverage_rows(xml, production):
               rows, found = [], set()
               for package in xml.findall("./packages/package"):
@@ -424,17 +469,17 @@ jobs:
                               (lines if hits else missed).append(number)
                               if line.get("branch", "").lower() == "true":
                                   match = re.search(r"\((\d+)/(\d+)\)", line.attrib["condition-coverage"])
-                                  if not match or int(match[1]) > int(match[2]):
+                                  if not match or not int(match[2]) or int(match[1]) > int(match[2]):
                                       raise ValueError("Invalid branches")
                                   branches.append(dict(line=number, covered=int(match[1]), missed=int(match[2])-int(match[1])))
-                          if lines or missed:
+                          if node is cls and (lines or missed):
                               found.add(assembly)
                           rows.append(dict(name=name if node is cls else name+"."+node.attrib["name"]+node.get("signature", ""),
                                            assembly=assembly, namespace=name.rpartition(".")[0], className=name,
                                            level="class" if node is cls else "method", source=clean(cls.get("filename")),
                                            covered=lines, uncovered=missed, branches=branches,
                                            outcome="Incomplete" if missed or any(b["missed"] for b in branches) else "Covered"))
-              if not production.intersection(found):
+              if not found or not found <= production:
                   raise ValueError("Production evidence missing")
               return rows
 
@@ -531,8 +576,10 @@ jobs:
                       errors.append("Missing Coverlet.MTP version")
                   for index, path in enumerate(sorted((root/"coverage").rglob("coverage.cobertura*.xml"))):
                       xml = native(path)
-                      rows.extend(coverage_rows(xml, production - excluded))
+                      current = coverage_rows(xml, production - excluded)
+                      coverage_totals(current, xml)
                       name = f"coverage-{index}.xml"
+                      rows.extend(dict(row, report=name) for row in current)
                       metric = dict(report=name)
                       for kind in ("lines","branches"):
                           valid = int(xml.attrib[kind+"-valid"])
@@ -561,23 +608,18 @@ jobs:
                   errors.append("Invalid coverage or missing production assembly")
               if not reports:
                   errors.append("Missing coverage")
-              groups = {}
-              for row in rows:
-                  if row["level"] != "class":
-                      continue
-                  for name in [row["assembly"], row["assembly"]+":"+row["namespace"]]:
-                      group = groups.setdefault(name,dict(covered=0, missed=0, branchesCovered=0, branchesMissed=0))
-                      group["covered"] += len(row["covered"])
-                      group["missed"] += len(row["uncovered"])
-                      group["branchesCovered"] += sum(b["covered"] for b in row["branches"])
-                      group["branchesMissed"] += sum(b["missed"] for b in row["branches"])
-              observed = {row["assembly"] for row in rows}
+              try:
+                  groups = coverage_groups(rows)
+              except ValueError:
+                  groups = {}
+                  errors.append("Conflicting coverage across reports")
+              observed = observed_classes(rows)
               missing = sorted(production - excluded - observed)
               if missing:
                   errors.append("Referenced production assembly missing")
               if excluded & observed:
                   errors.append("Excluded assembly present")
-              metrics = dict(reports=reports, groups=groups, exclusions=exclusions, missingAssemblies=missing)
+              metrics = dict(productionAssemblies=sorted(production), reports=reports, groups=groups, exclusions=exclusions, missingAssemblies=missing)
               save(folder, "metrics.json", sanitize(metrics))
               duration = root / "coverage-duration-ms"
               cmd = root/"coverage.command"

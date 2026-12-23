@@ -50,6 +50,9 @@ jobs:
           assert m["compilerErrors"]>0 and m["diagnosticCounts"]["error:CS0246"]>0
           PY
       - name: Verify consolidation rejects failure
+        env:
+          REQUIRE_DETAILS: 'true'
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -m venv "$RUNNER_TEMP/validation-venv"
           source "$RUNNER_TEMP/validation-venv/bin/activate"

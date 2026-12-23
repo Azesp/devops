@@ -49,6 +49,9 @@ jobs:
     needs: consolidate
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: engineering-evidence-${{ github.run_attempt }}
@@ -73,3 +76,11 @@ jobs:
               assert summary["details"]["test"]["slowest"]
               assert summary["details"]["coverage"]["metrics"]["reports"][0]["lineMinimum"] == 100
           PY
+      - name: Reject contradictory copies of the real bundle
+        env:
+          REQUIRE_DETAILS: 'true'
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verify"
+          "$RUNNER_TEMP/verify/bin/pip" install -r reporting/requirements.txt
+          "$RUNNER_TEMP/verify/bin/python" -B reporting/verify_bundle_mutations.py all-reports.zip

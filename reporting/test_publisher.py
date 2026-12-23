@@ -13,10 +13,10 @@ SOURCE = pathlib.Path(".github/workflows/publish-quality-comment.yml").read_text
 CODE = textwrap.dedent(SOURCE.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
 
 class PublisherTests(unittest.TestCase):
-    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False, bad_counts=False, build=False):
+    def exercise(self, *, missing=False, stale=False, existing=False, wrong_run=False, duplicate=False, failed=False, newer=False, wrong_path=False, bad_counts=False, build=False, change=None, bad_origin=False, fork=False):
         repo = "Azesp/example"
-        run = dict(id=123, name="Quality", status="completed", conclusion="success", run_attempt=1, head_sha="a"*40, pull_requests=[{"number": 7}], path=".github/workflows/quality.yml")
-        pr = dict(state="open", head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
+        run = dict(id=123, name="Quality", status="completed", conclusion="success", run_attempt=1, head_sha="a"*40, event="pull_request", head_repository={"full_name":"other" if fork else repo}, pull_requests=[{"number":7,"head":{"sha":"a"*40},"base":{"sha":"c"*40}}], path=".github/workflows/quality.yml")
+        pr = dict(state="open", merge_commit_sha="b"*40, base={"sha":"c"*40}, head={"repo":{"full_name":repo}, "sha":run["head_sha"]})
         report = dict(category="build" if build else "test", runId="999" if wrong_run else "123", status="passed", qualityGate={"passed":True})
         report.update(summary=dict(total=3, passed=2, failed=0, skipped=1, warnings=0), durationMs=1250)
         report["findings"] = [{"severity":"high","code":"EXAMPLE","message":"<unsafe> secret fixture"}]
@@ -29,6 +29,8 @@ class PublisherTests(unittest.TestCase):
             report.update(status="failed", qualityGate={"passed":False})
             report["summary"].update(passed=1, failed=1)
         summary = dict(schemaVersion="1.0", passed=not failed, missing=[], reports=[report,report] if duplicate else [report])
+        summary.update(identityVersion=1, repository=repo, sha="b"*40, prHead="a"*40, runId="123", attempt="1")
+        summary.update(change or {})
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as z:
             z.writestr("summary.json", json.dumps(summary))
@@ -43,7 +45,7 @@ class PublisherTests(unittest.TestCase):
             if path.endswith("/runs/123"):
                 return json.dumps(dict(run, run_attempt=2 if stale else 1, path="unexpected.yml" if wrong_path else run["path"]))
             if "/artifacts?" in path:
-                return json.dumps([{"artifacts":[] if missing else [{"name":"consolidated-quality-1","expired":False,"size_in_bytes":len(archive.getvalue()),"id":5}]}])
+                return json.dumps([{"artifacts":[] if missing else [{"name":"consolidated-quality-1","expired":False,"size_in_bytes":len(archive.getvalue()),"id":5,"workflow_run":{"id":999 if bad_origin else 123,"head_sha":"a"*40}}]}])
             if path.endswith("/zip"):
                 return archive.getvalue()
             if "/comments?" in path:
@@ -54,12 +56,24 @@ class PublisherTests(unittest.TestCase):
             event.write_text(json.dumps({"workflow_run":run}))
             env = dict(GITHUB_REPOSITORY=repo,GITHUB_EVENT_PATH=str(event),EXPECTED_WORKFLOW="Quality",EXPECTED_PATH=run["path"],EXPECTED_CATEGORIES="build" if build else "test")
             with patch.dict(os.environ,env), patch.object(subprocess,"check_output",side_effect=gh):
-                if stale or newer or wrong_path:
+                if stale or newer or wrong_path or fork:
                     with self.assertRaises(SystemExit):
                         exec(compile(CODE,"publisher","exec"),{})
                 else:
                     exec(compile(CODE,"publisher","exec"),{})
         return writes
+
+    def test_summary_identity(self):
+        for key, value in (("repository","Other/repo"), ("sha","0"*40), ("sha","a"*40),
+                           ("prHead","b"*40), ("runId","999"), ("attempt","2"), ("identityVersion",None)):
+            with self.subTest(field=key):
+                self.assertIn("INVALID OR MISSING", self.exercise(change={key:value})[0][-1])
+
+    def test_artifact_origin(self):
+        self.assertIn("INVALID OR MISSING", self.exercise(bad_origin=True)[0][-1])
+
+    def test_fork(self):
+        self.assertEqual(self.exercise(fork=True), [])
 
     def test_pass(self):
         writes=self.exercise()
