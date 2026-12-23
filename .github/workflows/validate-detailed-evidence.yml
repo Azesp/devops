@@ -45,6 +45,21 @@ jobs:
       expected-categories: build test coverage code-quality dependency-security sbom knowledge
       artifact-pattern: quality-report-*-${{ github.run_attempt }}
       require-details: true
+      coverage-policy: &smoke_policy >-
+        {
+          "productionAssemblies": [
+            "SmokePackage"
+          ],
+          "testAssembly": "CoverageSmoke",
+          "lineMinimum": 100,
+          "branchMinimum": null,
+          "coverlet": {
+            "include": "[SmokePackage]*",
+            "exclude": "[coverlet.*]*,[Microsoft.VisualStudio.TestPlatform.*]*,[testhost*]*",
+            "excludeByAttribute": "ExcludeFromCodeCoverage,ExcludeFromCodeCoverageAttribute,GeneratedCodeAttribute,CompilerGeneratedAttribute",
+            "includeTestAssembly": false
+          }
+        }
   inspect:
     needs: consolidate
     runs-on: ubuntu-latest
@@ -79,8 +94,16 @@ jobs:
       - name: Reject contradictory copies of the real bundle
         env:
           REQUIRE_DETAILS: 'true'
+          COVERAGE_POLICY: *smoke_policy
+          MUTATION_RESULTS: ${{ runner.temp }}/rejections.json
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -m venv "$RUNNER_TEMP/verify"
           "$RUNNER_TEMP/verify/bin/pip" install -r reporting/requirements.txt
           "$RUNNER_TEMP/verify/bin/python" -B reporting/verify_bundle_mutations.py all-reports.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: strict-rejections-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rejections.json
+          retention-days: 14
+          if-no-files-found: error

@@ -1,4 +1,5 @@
 import argparse
+from datetime import datetime
 import math
 import re
 from collections import Counter
@@ -83,7 +84,80 @@ def number(value):
     return type(value) in (float, int) and math.isfinite(value) and value >= 0
 
 
+def utc_stamp(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", value):
+        raise ValueError("Missing or invalid UTC timestamp")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def verify_build_commands(commands):
+    # Only restore failure may prevent compilation. Never echo untrusted argv.
+    if set(commands) != {"restore", "build"} and not (
+            set(commands) == {"restore"} and commands["restore"]["exitCode"] != 0):
+        raise ValueError("Unexpected build phase set")
+    target = None
+    previous = None
+    for phase in ("restore", "build"):
+        if phase not in commands:
+            break
+        record = commands[phase]
+        args = record["command"]
+        if (not isinstance(args, list) or len(args) < 4
+                or not all(isinstance(arg, str) and arg.strip() for arg in args)
+                or args[:2] != ["dotnet", phase]
+                or not re.fullmatch(r"[A-Za-z0-9_./ -]+\.(?:slnx?|[cfv]sproj|vbproj|proj)", args[2], re.I)
+                or args[2].startswith(("-", "/")) or ".." in Path(args[2]).parts):
+            raise ValueError("Invalid build command")
+        if target is not None and target != args[2]:
+            raise ValueError("Build target differs from restore")
+        target = args[2]
+        logger = f"-logger:$RUNNER_TEMP/Logger.dll;$RUNNER_TEMP/{phase}.events"
+        options = [["-c", "Release", "--no-restore", "--nologo", logger]]
+        if phase == "restore":
+            options = [[logger], [logger, "-p:NuGetAudit=true", "-p:NuGetAuditMode=all",
+                                  "-p:NuGetAuditLevel=high", "-p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905"]]
+        if args[3:] not in options:
+            raise ValueError("Unexpected build command options")
+        start, end = utc_stamp(record["start"]), utc_stamp(record["end"])
+        duration = record["durationMs"]
+        if (type(duration) is not int or duration < 0 or end < start
+                or (previous is not None and start < previous)
+                or abs((end-start).total_seconds()*1000-duration) > 2):
+            raise ValueError("Build timing mismatch")
+        previous = end
+
+
+def trusted_coverage_policy(metrics):
+    from details import exclusion_settings
+    policy = json.loads(os.environ.get("COVERAGE_POLICY", ""))
+    if not isinstance(policy, dict) or set(policy) != {
+            "productionAssemblies", "testAssembly", "coverlet", "lineMinimum", "branchMinimum"}:
+        raise ValueError("Missing coverage policy")
+    names = policy["productionAssemblies"]
+    test = policy["testAssembly"]
+    filters = policy["coverlet"]
+    if (not isinstance(names, list) or not names or not isinstance(test, str) or not test.strip()
+            or not all(isinstance(n, str) and n.strip() for n in names)
+            or len(set(names)) != len(names) or test in names or not isinstance(filters, dict)
+            or set(filters) - {"include", "exclude", "excludeByFile", "excludeByAttribute", "includeTestAssembly"}
+            or filters.get("includeTestAssembly") is not False):
+        raise ValueError("Invalid coverage scope")
+    rules, excluded = exclusion_settings({"platformOptions": {"Coverlet": filters}}, set(names), test)
+    if metrics["productionAssemblies"] != sorted(names) or metrics["exclusions"] != rules:
+        raise ValueError("Coverage scope differs from caller policy")
+    limits = {}
+    for key in ("lineMinimum", "branchMinimum"):
+        value = policy[key]
+        if value is not None:
+            if not number(value) or value > 100:
+                raise ValueError("Invalid coverage threshold")
+            limits[key] = value
+    return set(names) - excluded, limits
+
+
 def verify_build(records, metrics, report, commands):
+    verify_build_commands(commands)
     projects, codes, diagnostics = [], Counter(), Counter()
     for row in records:
         kind = row["kind"]
@@ -124,9 +198,7 @@ def verify_build(records, metrics, report, commands):
 
 def verify_coverage(folder, records, metrics, report):
     from details import coverage_rows, coverage_totals, coverage_groups, native, observed_classes
-    production = set(metrics["productionAssemblies"])
-    excluded = {name for rule in metrics["exclusions"] for name in rule["assemblies"]}
-    expected = production - excluded
+    expected, limits = trusted_coverage_policy(metrics)
     files = {a["path"] for a in report["artifacts"] if a["type"] == "cobertura"}
     if not expected or not files or metrics["missingAssemblies"] or report["summary"] != dict(
             total=1, passed=1, failed=0, skipped=0, warnings=0):
@@ -146,7 +218,11 @@ def verify_coverage(folder, records, metrics, report):
         for kind, plural in (("line", "lines"), ("branch", "branches")):
             valid = counts[plural+"Valid"]
             rate = counts[plural+"Covered"]/valid if valid else None
-            limit = metric.get(kind+"Minimum")
+            key = kind+"Minimum"
+            limit = limits.get(key)
+            if (key in metric) != (key in limits) or (key in limits and (
+                    not number(metric[key]) or metric[key] != limit)):
+                raise ValueError("Coverage minimum differs from caller policy")
             if rate != metric[kind+"Rate"] or (limit is not None and (
                     not number(limit) or limit > 100 or rate is None or rate*100 < limit)):
                 raise ValueError("Coverage rate or gate mismatch")
@@ -165,6 +241,8 @@ def verify_details(folder, report, category):
         return
     declared = {a["path"] for a in report["artifacts"]}
     required = {category+suffix for suffix in ("-summary.json","-details.json","-report.html","-report.md",".log")}
+    if category in ("build", "coverage"):
+        required.add("metrics.json")
     if category == "build":
         required.add("restore.log")
     if not required <= declared or any(not (folder/name).stat().st_size for name in required):
@@ -173,6 +251,10 @@ def verify_details(folder, report, category):
     records = data.pop("records")
     if data != json.loads((folder/(category+"-summary.json")).read_text()) or not isinstance(records,list):
         raise ValueError("Inconsistent details")
+    if category in ("build", "coverage"):
+        downloaded = json.loads((folder / "metrics.json").read_text())
+        if json.dumps(downloaded, sort_keys=True) != json.dumps(data["metrics"], sort_keys=True):
+            raise ValueError("Downloadable metrics disagree with details")
     check_head(data["metadata"].get("prHead"))
     commands = data["metadata"]["commands"]
     for command in commands.values():

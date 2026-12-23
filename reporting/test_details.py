@@ -139,6 +139,13 @@ class CoverageIntegrity(unittest.TestCase):
                 check_head("a"*40)
 
     def test_xml_reader_on_another_runner(self):
+        import os
+        from unittest.mock import patch
+        policy = dict(productionAssemblies=["App"], testAssembly="Tests",
+                      coverlet={"includeTestAssembly":False}, lineMinimum=None, branchMinimum=50)
+        context = patch.dict(os.environ, COVERAGE_POLICY=json.dumps(policy))
+        context.start()
+        self.addCleanup(context.stop)
         from consolidate import verify_coverage
         from details import coverage_groups
         xml = self.sample()
@@ -146,7 +153,8 @@ class CoverageIntegrity(unittest.TestCase):
         rows = coverage_rows(xml, {"App"})
         self.assertEqual(rows[0]["source"], "C.cs")
         report = dict(summary=dict(total=1, passed=1, failed=0, skipped=0, warnings=0), artifacts=[])
-        metrics = dict(productionAssemblies=["App"], exclusions=[], reports=[], missingAssemblies=[])
+        metrics = dict(productionAssemblies=["App"], reports=[], missingAssemblies=[],
+                       exclusions=[dict(pattern="Tests", assemblies=["Tests"], reason="includeTestAssembly is false")])
         records = []
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -166,3 +174,39 @@ class CoverageIntegrity(unittest.TestCase):
             metrics["productionAssemblies"].append("Missing")
             with self.assertRaises(ValueError):
                 verify_coverage(root, records, metrics, report)
+
+
+class TrustedPolicyTests(unittest.TestCase):
+    def test_no_implicit_coverage_policy(self):
+        from consolidate import trusted_coverage_policy
+        import os
+        from unittest.mock import patch
+        for raw in ("", "{}", "null"):
+            with patch.dict(os.environ, COVERAGE_POLICY=raw), self.assertRaises(ValueError):
+                trusted_coverage_policy({})
+
+    def test_excluded_production_and_test_assembly(self):
+        from consolidate import trusted_coverage_policy
+        import os
+        from unittest.mock import patch
+        policy = dict(productionAssemblies=["App", "Generated"], testAssembly="Tests",
+                      coverlet={"includeTestAssembly":False, "exclude":"[Generated]*"},
+                      lineMinimum=90, branchMinimum=None)
+        metrics = dict(productionAssemblies=["App","Generated"], exclusions=[
+            dict(pattern="[Generated]*", assemblies=["Generated"], reason="Coverlet exclude in testconfig.json"),
+            dict(pattern="Tests", assemblies=["Tests"], reason="includeTestAssembly is false")])
+        with patch.dict(os.environ, COVERAGE_POLICY=json.dumps(policy)):
+            self.assertEqual(trusted_coverage_policy(metrics), ({"App"}, {"lineMinimum":90}))
+            metrics["exclusions"][0]["assemblies"] = ["App"]
+            with self.assertRaises(ValueError):
+                trusted_coverage_policy(metrics)
+
+    def test_failed_restore_timing_boundary(self):
+        from consolidate import verify_build_commands
+        phase = dict(command=["dotnet", "restore", "A.sln", "-logger:$RUNNER_TEMP/Logger.dll;$RUNNER_TEMP/restore.events"],
+                     start="2026-01-01T00:00:00Z", end="2026-01-01T00:00:00.102Z", durationMs=100, exitCode=1)
+        verify_build_commands({"restore":phase})
+        for change in (dict(durationMs=99), dict(exitCode=0), dict(start="2026-01-01T00:00:00"),
+                       dict(command=phase["command"]+["--unexpected"])):
+            with self.assertRaises(ValueError):
+                verify_build_commands({"restore":dict(phase, **change)})
