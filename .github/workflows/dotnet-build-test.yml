@@ -206,8 +206,8 @@ jobs:
           SENSITIVE = re.compile(
               r"(?i)authorization|bearer |password|passwd|pwd\s*=|secret|api[_-]?key|token\s*[:=]|"
               r"connectionstring|data source=|server=|accountkey|private key|://|@|github_pat_|"
-              r"gh[pousr]_|AZESP_SYNTHETIC_|(?:/home/|/Users/|\\Users\\)|[A-Z_]{3,}=\S|"
-              r"\b(?:\d[ .-]?){10,}\b|[a-z0-9+/=_-]{48,}"
+              r"gh[pousr]_|AZESP_SYNTHETIC_|(?:/home/|/Users/|\\Users\\)|(?-i:[A-Z_]{3,})=\S|"
+              r"\b(?:\d[ -]?){10,}\b|[a-z0-9+/=_-]{48,}"
           )
 
 
@@ -264,6 +264,8 @@ jobs:
                   definition = definitions.get((tid, eid))
                   if definition is None:
                       definition = definitions.get((tid, None))
+                  if not tid or not eid or not result.get("testName"):
+                      errors.append("Missing test identity")
                   if definition is None or eid in seen:
                       errors.append("Unresolved or repeated execution")
                   seen.add(eid)
@@ -298,6 +300,9 @@ jobs:
                                    stdout=output, stderr=result.findtext(".//{*}StdErr")))
               counters = root.find("./{*}ResultSummary/{*}Counters")
               counts = Counter(r["outcome"] for r in rows)
+              result_summary = root.find("./{*}ResultSummary")
+              if result_summary is not None and result_summary.get("outcome") in ("Failed", "Aborted", "Error", "Timeout"):
+                  errors.append("TRX execution did not succeed")
               if counters is None or not rows:
                   errors.append("No cases or counters")
               else:
@@ -321,6 +326,8 @@ jobs:
               summary = dict(metadata=meta, metrics=metrics, status=status, errors=errors,
                              slowest=[{k: r.get(k) for k in ("name", "durationMs", "id")} for r in slow],
                              withheld="Binary logs, raw TRX and unsafe diagnostics are excluded")
+              summary["failures"] = [dict(name=r.get("name"), outcome=r.get("outcome"), code=r.get("code"))
+                                     for r in rows if r.get("outcome") not in ("Passed","Covered","Skipped","NotExecuted","warning")][:10]
               save(folder, category+"-summary.json", summary)
               save(folder, category+"-details.json", dict(summary, records=rows))
               esc = html.escape
@@ -500,7 +507,7 @@ jobs:
               if failed or len(diagnostics) > warnings:
                   errors.append("Project or diagnostic failure")
               summary = dict(total=len(projects), passed=len(projects)-failed, failed=failed, skipped=0, warnings=warnings)
-              metrics = dict(restore=restore, compile=compile_status, compilerWarnings=warnings,
+              metrics = dict(uniqueProjects=len({p["project"] for p in projects}), restore=restore, compile=compile_status, compilerWarnings=warnings,
                              compilerErrors=len(diagnostics)-warnings, diagnosticCounts=codes, projectExecutions=summary)
               save(folder, "metrics.json", metrics)
               findings = [dict(code=clean(r["code"] or "MSBUILD")[:100], severity="high" if r["kind"]=="error" else "medium",
@@ -584,7 +591,11 @@ jobs:
                               if not 0 <= threshold <= 100 or rate is None or rate*100 < threshold:
                                   errors.append(label+" threshold violation")
                       reports.append(metric)
-                      if not SENSITIVE.search(path.read_text()):
+                      # Inspect structured values separately from XML syntax and native timestamps.
+                      values = [value for node in xml.iter() for key,value in node.attrib.items()
+                                if not (node is xml and key=="timestamp" and value.isdigit())]
+                      values.extend(xml.itertext())
+                      if all(not SENSITIVE.search(v.replace(str(Path.cwd()).lstrip("/")+"/","")) for v in values) and "<!--" not in path.read_text():
                           (folder/name).write_bytes(path.read_bytes())
                       else:
                           errors.append("Unsafe coverage XML withheld")
@@ -602,7 +613,7 @@ jobs:
                       group["missed"] += len(row["uncovered"])
                       group["branchesCovered"] += sum(b["covered"] for b in row["branches"])
                       group["branchesMissed"] += sum(b["missed"] for b in row["branches"])
-              metrics = dict(reports=reports, groups=groups)
+              metrics = dict(reports=reports, groups=groups, exclusions=None)
               save(folder, "metrics.json", metrics)
               duration = root / "coverage-duration-ms"
               log = root/"coverage.raw"

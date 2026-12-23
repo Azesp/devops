@@ -122,10 +122,18 @@ jobs:
                           lines.append("- Additional diagnostic codes in original report")
                       lines.extend(["", "Declared report files:"])
                   extra = summary.get("details", {}).get(category, {})
+                  def publishable(value):
+                      return (isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{1,99}",value)
+                              and not re.search(r"secret|password|credential|token|private|gh[pousr]_|github_pat_|[A-Za-z0-9]{32}",value,re.I))
+                  if category in ("test","build"):
+                      for failure in extra.get("failures", [])[:5]:
+                          label = failure.get("name")
+                          if publishable(label):
+                              lines.append(f"- Failed {category} `{label}` — see diagnostic details in archive")
                   if category == "test":
                       for item in extra.get("slowest", [])[:10]:
                           name, ms = item.get("name"), item.get("durationMs")
-                          if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{1,99}",name) and type(ms) in (int,float) and 0 <= ms <= 86400000:
+                          if publishable(name) and type(ms) in (int,float) and 0 <= ms <= 86400000:
                               lines.append(f"- Slow test `{name}` ({ms} ms)")
                   if category == "coverage":
                       for metric in extra.get("metrics", {}).get("reports", [])[:10]:
@@ -169,6 +177,9 @@ jobs:
           status = "🟢 PASS" if run["conclusion"] == "success" and valid else "🔴 FAIL"
           body = f"{marker}\n## Engineering quality report\n\n**Quality gate: {status}**\n\n[Execution details](https://github.com/{repo}/actions/runs/{run['id']})\n\nAttempt: {run['run_attempt']}\n\nCommit: `{run['head_sha']}`\n"
           body += "\n| Category | Gate | Total | Passed | Failed | Skipped | Warnings | Duration |\n|---|---|---:|---:|---:|---:|---:|---:|\n" + "\n".join(rows) + "\n"
+          for item in inventory:
+              if item.get("name") == f"engineering-evidence-{run['run_attempt']}" and not item.get("expired") and type(item.get("id")) is int and item["id"] > 0:
+                  body += f"\n[Download detailed reports (ZIP)](https://github.com/{repo}/actions/runs/{run['id']}/artifacts/{item['id']})\n"
           detail_text = "\n".join(sections)
           body += "\n### Execution details\n\n" + (detail_text if len(detail_text) <= 24000 else "Details exceed inline limit; download original reports.") + "\n"
           body += "\n### Downloadable execution reports\n\n"

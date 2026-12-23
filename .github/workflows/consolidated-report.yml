@@ -43,7 +43,7 @@ jobs:
                               raise ValueError("Stale execution evidence")
                       if report["runId"] != metadata["run"] or (data["status"] == "PASS") != report["qualityGate"]["passed"]:
                           raise ValueError("Inconsistent sidecar")
-                      details[category] = {k:data[k] for k in ("metrics","slowest","errors")}
+                      details[category] = {k:data.get(k, []) for k in ("metrics","slowest","errors","failures")}
                   reports[category] = report
               missing = sorted(set(expected) - reports.keys())
               passed = bool(expected) and not missing and all(r["qualityGate"]["passed"] for r in reports.values())
