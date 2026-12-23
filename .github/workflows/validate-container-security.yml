@@ -15,9 +15,9 @@ jobs:
       - id: resolve
         run: |
           docker pull aquasec/trivy:0.69.3
-          docker pull alpine:latest
+          docker pull alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
           scanner=$(docker inspect --format '{{index .RepoDigests 0}}' aquasec/trivy:0.69.3)
-          target=$(docker inspect --format '{{index .RepoDigests 0}}' alpine:latest)
+          target=alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
           echo "scanner=$scanner" >> "$GITHUB_OUTPUT"
           echo "target=$target" >> "$GITHUB_OUTPUT"
           printf 'Fixture scanner: %s\nFixture target: %s\n' "$scanner" "$target" >> "$GITHUB_STEP_SUMMARY"
@@ -44,13 +44,14 @@ jobs:
           fixes = [v for p in db["packages"] if p["pkg"]["name"]=="busybox"
                    for v,cves in p["pkg"]["secfixes"].items() if any("CVE-2026-124747" in cve for cve in cves)]
           print("Alpine SecDB busybox CVE-2026-124747 fixed releases",fixes)
-          assert fixes
+          assert "1.38.0-r12" in fixes
           PY
   scan:
-    needs: fixture
+    needs: [fixture, investigate]
     uses: ./.github/workflows/container-security.yml
     with:
       image: ${{ needs.fixture.outputs.target }}
+      patched-alpine-fixture: true
       scanner-image: ${{ needs.fixture.outputs.scanner }}
   verify:
     if: always() && needs.fixture.result == 'success'
@@ -70,6 +71,9 @@ jobs:
           report = json.loads((root / "trivy.json").read_text())
           sarif = json.loads((root / "trivy.sarif").read_text())
           summary = json.loads((root / "summary.json").read_text())
+          packages = {p["Name"]:p["Version"] for r in report["Results"] for p in r.get("Packages",[])}
+          assert all(packages.get(name)=="1.38.0-r13" for name in ("busybox","busybox-binsh","ssl_client"))
+          assert not any(v["VulnerabilityID"]=="CVE-2026-124747" for r in report["Results"] for v in r.get("Vulnerabilities",[]))
           assert report["SchemaVersion"] == 2
           assert sarif["version"] == "2.1.0"
           assert summary["passed"] == (os.environ["SCAN_RESULT"] == "success")

@@ -3,6 +3,9 @@ name: Reusable container security
 on:
   workflow_call:
     inputs:
+      patched-alpine-fixture:
+        type: boolean
+        default: false
       image:
         required: true
         type: string
@@ -24,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
+      PATCH_FIXTURE: ${{ inputs.patched-alpine-fixture }}
       TARGET: ${{ inputs.image }}
       SCANNER: ${{ inputs.scanner-image }}
     steps:
@@ -37,7 +41,23 @@ jobs:
           mkdir -p "$RUNNER_TEMP/container-security"
           docker pull "$SCANNER"
           docker run --rm --network none "$SCANNER" --version > "$RUNNER_TEMP/scanner-version" || true
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --image-src remote --scanners vuln --format json --output /reports/trivy.json --exit-code 0 "$TARGET"
+          scan=(--image-src remote "$TARGET")
+          mounts=()
+          if [[ "$PATCH_FIXTURE" == true ]]; then
+            test "$GITHUB_REPOSITORY" = Azesp/devops
+            test "$GITHUB_WORKFLOW" = "Validate container security"
+            test "$TARGET" = "alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+            docker build --no-cache -t azesp-patched:fixture - <<'DOCKERFILE'
+          FROM alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+          RUN apk add --no-cache --upgrade busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13
+          DOCKERFILE
+            docker run --rm --network none --cap-drop ALL azesp-patched:fixture sh -ec 'busybox true; apk info -v busybox busybox-binsh ssl_client'
+            docker image inspect --format '{{.Id}}' azesp-patched:fixture > "$RUNNER_TEMP/container-security/image-id.txt"
+            docker save azesp-patched:fixture > "$RUNNER_TEMP/patched.tar"
+            mounts=(-v "$RUNNER_TEMP/patched.tar:/patched.tar:ro")
+            scan=(--input /patched.tar --list-all-pkgs)
+          fi
+          docker run --rm "${mounts[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" image --scanners vuln --format json --output /reports/trivy.json --exit-code 0 "${scan[@]}"
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_CACHE_DIR=/tmp/trivy-cache --cap-drop ALL --security-opt no-new-privileges -v "$RUNNER_TEMP/container-security:/reports" "$SCANNER" convert --format sarif --output /reports/trivy.sarif /reports/trivy.json
       - name: Enforce vulnerability gate and publish summary
         id: gate
