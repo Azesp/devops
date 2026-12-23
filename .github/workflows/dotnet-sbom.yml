@@ -97,6 +97,21 @@ jobs:
                   artifacts.append({"type":"json","path":name})
               else:
                   checks[i] = False
+          if checks[0]:
+              bom = json.loads((output/"bom.json").read_text())
+              root_ref = bom.get("metadata", {}).get("component", {}).get("bom-ref")
+              edges = {d["ref"]: d.get("dependsOn",[]) for d in bom.get("dependencies", [])}
+              direct = set(edges.get(root_ref, []))
+              referenced = {ref for deps in edges.values() for ref in deps}
+              inventory = []
+              for component in bom.get("components", []):
+                  ref = component.get("bom-ref")
+                  relation = "direct" if ref in direct else "transitive" if root_ref in edges and ref in referenced else None
+                  inventory.append(dict(name=component.get("name"), version=component.get("version"),
+                                        licenses=component.get("licenses"), relationship=relation,
+                                        source=component.get("purl")))
+              (output/"dependencies.json").write_text(json.dumps(inventory,indent=2))
+              artifacts.append({"type":"json","path":"dependencies.json"})
           passed = all(checks)
           start = root / "sbom-start"
           duration = max(0, time.time_ns() // 1000000 - int(start.read_text())) if start.exists() else 0

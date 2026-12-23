@@ -46,3 +46,5 @@ Codex branch codex/78-verify-observations. Recheck the 27 offline tests and redi
 ## Reporting #60
 
 Codex interactive. YAML parse and shared build action parity passed. Native execution requires Actions. Disclosure controls and coverage pending. Verify exact-head CI and downloads before acceptance. Independent review required. Order Governance, DevOps, Sandbox, Templates, then consumer pins.
+
+At ce78ae8, DevOps run 51277000659 showed xunit.v3 4.0.4 and the TRX extension 2.5.3 preserve Description as a property and Category as TestCategory. Five cases across three projects, including a skip. The controlled failure retained a trace. Build run 51277000590 exposed CS0246 and project events. The production assembly is SmokePackage while the package ID is Azesp.DevOps.Smoke. Resolve referenced projects through assets and verify real coverage again. Container validation independently reports BusyBox vulnerabilities on alpine:latest. Keep that gate closed. Run python3 -B -m unittest discover -s reporting and regenerate shared workflow payloads with python3 reporting/embed_details.py. No producer pin is approved here.

@@ -214,6 +214,8 @@ jobs:
           def clean(value):
               if not isinstance(value, str):
                   return value
+              if re.fullmatch(r"(?:[0-9]+:)?[a-fA-F0-9-]{36}(?::[a-fA-F0-9-]{36})?", value):
+                  return value
               value = value.replace(os.getcwd() + "/", "")
               if "PRIVATE KEY" in value.upper():
                   return "[withheld]"
@@ -382,6 +384,8 @@ jobs:
                       errors.extend(problems)
                   except (OSError, ValueError, KeyError, ET.ParseError):
                       errors.append("Malformed TRX")
+              if len({row["executionId"] for row in rows}) != len(rows):
+                  errors.append("Duplicate TRX execution")
               if not rows or not success:
                   errors.append("Test execution failed or evidence missing")
               counts = Counter(r["outcome"] for r in rows)
@@ -435,7 +439,10 @@ jobs:
               import platform
               import subprocess
               def version(*args):
-                  return clean(subprocess.check_output(["dotnet", *args], text=True).strip())
+                  raw = subprocess.check_output(["dotnet", *args], text=True).strip()
+                  if args[0] == "msbuild" and re.fullmatch(r"[0-9.]+(?:\+[a-f0-9]+)?",raw):
+                      return raw
+                  return clean(raw)
               return dict(repository=os.environ["GITHUB_REPOSITORY"], branch=clean(os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME")),
                           sha=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
                           os=platform.system(), architecture=platform.machine(), configuration="Release", sdk=version("--version"),
@@ -481,6 +488,10 @@ jobs:
                               project["declaredFramework"] = frameworks.pop()
                       except (ValueError, ET.ParseError):
                           pass
+              for item in projects:
+                  messages = [d for d in diagnostics if d["project"] == item["project"]]
+                  item["projectWarnings"] = sum(m["kind"] == "warning" for m in messages)
+                  item["projectErrors"] = len(messages) - item["projectWarnings"]
               if not projects:
                   errors.append("No project events")
               codes = Counter(r["kind"]+":"+str(r["code"]) for r in diagnostics)
@@ -539,7 +550,17 @@ jobs:
                   errors.append("Coverage execution failed")
               try:
                   assets = json.loads((project.parent/"obj/project.assets.json").read_text())
-                  production = {k.split("/")[0] for k,v in assets["libraries"].items() if v["type"]=="project"}
+                  production = set()
+                  for library in assets["libraries"].values():
+                      if library["type"] != "project":
+                          continue
+                      source = (project.parent/library["msbuildProject"]).resolve()
+                      if not source.is_relative_to(Path.cwd()) or not source.is_file():
+                          continue
+                      definition = native(source)
+                      if any(n.text and n.text.lower()=="true" for n in definition.iter("IsTestProject")):
+                          continue
+                      production.add(definition.findtext(".//AssemblyName") or source.stem)
                   versions = [k.split("/")[1] for k in assets["libraries"] if k.lower().startswith("coverlet.mtp/")]
                   if not versions:
                       errors.append("Missing Coverlet.MTP version")
@@ -563,7 +584,7 @@ jobs:
                               if not 0 <= threshold <= 100 or rate is None or rate*100 < threshold:
                                   errors.append(label+" threshold violation")
                       reports.append(metric)
-                      if clean(path.read_text()) == path.read_text():
+                      if not SENSITIVE.search(path.read_text()):
                           (folder/name).write_bytes(path.read_bytes())
                       else:
                           errors.append("Unsafe coverage XML withheld")
@@ -571,7 +592,17 @@ jobs:
                   errors.append("Invalid coverage or missing production assembly")
               if not reports:
                   errors.append("Missing coverage")
-              metrics = dict(reports=reports)
+              groups = {}
+              for row in rows:
+                  if row["level"] != "class":
+                      continue
+                  for name in [row["assembly"], row["assembly"]+":"+row["namespace"]]:
+                      group = groups.setdefault(name,dict(covered=0, missed=0, branchesCovered=0, branchesMissed=0))
+                      group["covered"] += len(row["covered"])
+                      group["missed"] += len(row["uncovered"])
+                      group["branchesCovered"] += sum(b["covered"] for b in row["branches"])
+                      group["branchesMissed"] += sum(b["missed"] for b in row["branches"])
+              metrics = dict(reports=reports, groups=groups)
               save(folder, "metrics.json", metrics)
               duration = root / "coverage-duration-ms"
               log = root/"coverage.raw"

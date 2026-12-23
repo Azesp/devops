@@ -1,0 +1,56 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+from details import build_events, clean, coverage_rows, milliseconds, render
+from embed_details import embed
+
+
+class Details(unittest.TestCase):
+    def test_payload_parity(self):
+        for path in [*Path(".github/workflows").glob("dotnet-*.yml"), Path("actions/dotnet-build/action.yml")]:
+            text = path.read_text()
+            self.assertEqual(text, embed(text, 8 if path.name == "action.yml" else 10))
+
+    def test_duration(self):
+        self.assertEqual(milliseconds("00:00:01.2345678"), 1234.5678)
+        self.assertIsNone(milliseconds(None))
+        with self.assertRaises(ValueError):
+            milliseconds("00:60:00")
+
+    def test_redaction(self):
+        identifier = "cb613f42-456c-0e89-0970-714b1d73e138"
+        self.assertEqual(clean(identifier), identifier)
+        self.assertEqual(clean("Authorization: Bearer hidden"), "[withheld]")
+
+    def test_parallel_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"events"
+            events = [dict(kind="project", project=p, durationMs=ms, success=True)
+                      for p, ms in [("A.csproj",123), ("B.csproj",142)]]
+            events.append(dict(kind="finish", success=True, pending=0))
+            path.write_text("\n".join(map(json.dumps,events)))
+            projects, _ = build_events(path, True)
+            self.assertEqual([123,142], [p["durationMs"] for p in projects])
+            with self.assertRaises(ValueError):
+                build_events(path, False)
+
+    def test_branches(self):
+        xml = ET.fromstring('<coverage><packages><package name="App"><classes><class name="A.C"><lines>'
+                            '<line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/>'
+                            '</lines></class></classes></package></packages></coverage>')
+        self.assertEqual(coverage_rows(xml, {"App"})[0]["branches"][0]["missed"], 1)
+        with self.assertRaises(ValueError):
+            coverage_rows(xml, {"Other"})
+
+    def test_large_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            render(folder, "test", {}, {}, [dict(name="<script>bad()</script>",durationMs=i)
+                                            for i in range(2000)], ["Fixture"])
+            self.assertNotIn("<script>bad()", (folder/"index.html").read_text())
+            summary = json.loads((folder/"test-summary.json").read_text())
+            self.assertEqual(len(summary["slowest"]), 10)
+            self.assertEqual(summary["slowest"][0]["durationMs"], 1999)
