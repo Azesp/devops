@@ -42,3 +42,7 @@ Codex on codex/78-metadata-diagnostics. Reproduce with python3 -B -m unittest di
 
 ## #78 next verification
 Codex branch codex/78-verify-observations. Recheck the 27 offline tests and redirect restrictions. After authorized merge use the reviewed main-only dispatch. No live provider execution, redirect expansion or pin change.
+
+## Reporting #60
+
+Codex interactive. YAML parse and shared build action parity passed. Native execution requires Actions. Disclosure controls and coverage pending. Verify exact-head CI and downloads before acceptance. Independent review required. Order Governance, DevOps, Sandbox, Templates, then consumer pins.

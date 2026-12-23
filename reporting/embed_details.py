@@ -1,0 +1,24 @@
+"""Regenerate reusable payloads without checking out consumer-controlled tools."""
+from pathlib import Path
+import re
+import textwrap
+
+base = Path(__file__).resolve().parents[1]
+workflows = base / ".github/workflows"
+
+
+def embed(text, indent):
+    for name in ("details.py", "ProjectLogger.cs"):
+        payload = (base / "reporting" / name).read_text().rstrip()
+        pattern = rf"(^ +cat > [^\n]*?/{re.escape(name)}. <<'SOURCE'\n).*?^ +SOURCE$"
+        text = re.sub(pattern, lambda m: m[1]+textwrap.indent(payload, " "*indent)
++"\n"+" "*indent+"SOURCE", text, flags=re.M | re.S)
+    return text
+
+
+if __name__ == "__main__":
+    for name in ("dotnet-build", "dotnet-build-test", "dotnet-coverage"):
+        path = workflows / (name+".yml")
+        path.write_text(embed(path.read_text(), 10))
+    path = base / "actions/dotnet-build/action.yml"
+    path.write_text(embed(path.read_text(), 8))

@@ -36,3 +36,7 @@ Offline probes distinguish HTTP, platform and digest failures. Registry decision
 
 ## #78 observation follow-up
 The reviewed dispatch at 681d504 denied both candidates. Valid public platform digests and fixed redirect failure labels are diagnostic only.
+
+## Reporting #60
+
+Add execution records and offline reporting to shared workflows. Raw TRX withheld. Run python3 reporting/embed_details.py after changing the payload. Requires Governance PR 227 and Sandbox acceptance before adoption.

@@ -26,7 +26,12 @@ jobs:
           python3 - <<'PY'
           import json, pathlib
           root = pathlib.Path("reports")
-          assert list(root.rglob("*.trx"))
+          assert not list(root.rglob("*.trx"))
+          cases = json.loads((root / "test-details.json").read_text())["records"]
+          assert len(cases) == json.loads((root / "summary.json").read_text())["total"]
+          assert all(c["name"] and c["executionId"] for c in cases)
+          assert any(c["durationMs"] is not None for c in cases)
+          assert all((root / ("test-report." + ext)).is_file() for ext in ["html", "md"])
           assert (root / "index.html").is_file()
           assert json.loads((root / "summary.json").read_text()) == {"total": 1, "passed": 0, "failed": 1, "notExecuted": 0}
           PY
