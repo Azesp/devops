@@ -54,3 +54,10 @@ class Details(unittest.TestCase):
             summary = json.loads((folder/"test-summary.json").read_text())
             self.assertEqual(len(summary["slowest"]), 10)
             self.assertEqual(summary["slowest"][0]["durationMs"], 1999)
+
+
+class StrictMigration(unittest.TestCase):
+    def test_missing_details_fail(self):
+        from consolidate import verify_details
+        with self.assertRaises(ValueError):
+            verify_details(Path("."), dict(artifacts=[]), "test")

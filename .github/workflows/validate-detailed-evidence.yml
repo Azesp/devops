@@ -1,0 +1,67 @@
+name: Validate detailed evidence bundle
+on:
+  pull_request:
+    paths:
+      - reporting/**
+      - .github/workflows/*yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/dotnet-build.yml
+    with:
+      solution: Azesp.DevOps.sln
+  test:
+    uses: ./.github/workflows/dotnet-build-test.yml
+    with:
+      solution: Azesp.DevOps.sln
+  coverage:
+    uses: ./.github/workflows/dotnet-coverage.yml
+    with:
+      project: coverage-smoke/CoverageSmoke.csproj
+      line-minimum: '100'
+  quality:
+    uses: ./.github/workflows/dotnet-quality.yml
+    with:
+      solution: smoke/Smoke.csproj
+  audit:
+    uses: ./.github/workflows/dotnet-security.yml
+    with:
+      solution: smoke-package/SmokePackage.csproj
+  sbom:
+    uses: ./.github/workflows/dotnet-sbom.yml
+    with:
+      solution: smoke-package/SmokePackage.csproj
+      contract-ref: ${{ github.sha }}
+  consolidate:
+    needs: [build, test, coverage, quality, audit, sbom]
+    if: always()
+    uses: ./.github/workflows/consolidated-report.yml
+    with:
+      expected-categories: build test coverage code-quality dependency-security sbom
+      artifact-pattern: quality-report-*-${{ github.run_attempt }}
+      require-details: true
+  inspect:
+    needs: consolidate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-evidence-${{ github.run_attempt }}
+      - run: |
+          python3 - <<'PY'
+          import json, os, re, zipfile
+          with zipfile.ZipFile("all-reports.zip") as bundle:
+              summary = json.loads(bundle.read("summary.json"))
+              assert summary["passed"] and len(summary["reports"]) == 6
+              assert summary["sha"] == os.environ["GITHUB_SHA"]
+              links = re.findall('href="([^"]+)"', bundle.read("index.html").decode())
+              assert len(links) == 6 and all(link in bundle.namelist() for link in links)
+              assert not any(f.endswith((".binlog",".trx")) for f in bundle.namelist())
+              for category in ("build","test","coverage"):
+                  records = json.loads(bundle.read(f"reports/{category}/{category}-details.json"))["records"]
+                  assert records and bundle.read(f"reports/{category}/{category}-report.md")
+              assert summary["details"]["test"]["slowest"]
+              assert summary["details"]["coverage"]["metrics"]["reports"][0]["lineMinimum"] == 100
+          PY
