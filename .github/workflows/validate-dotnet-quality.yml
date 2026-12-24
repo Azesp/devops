@@ -20,7 +20,7 @@ jobs:
           name: dotnet-quality-${{ github.run_attempt }}
           path: quality
       - run: |
-          test -s quality/build.binlog
+          test ! -e quality/build.binlog
           python3 - <<'PY'
           import json, pathlib
           sarif = json.loads(pathlib.Path("quality/analyzers.sarif").read_text())

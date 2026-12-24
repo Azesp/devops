@@ -62,10 +62,13 @@ def assemble(inputs, case_dir, scenario, categories):
         shutil.copytree(inputs / artifact, incoming / artifact)
 
     output = case_dir / "consolidated"
+    run_id = FIRST_RUN + list(CASES).index(scenario)
+    context = dict(os.environ, GITHUB_REPOSITORY=REPO, GITHUB_RUN_ID=str(run_id),
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="b"*40, PR_HEAD=f"{run_id:040x}")
     result = subprocess.run([
         sys.executable, "reporting/consolidate.py", "--input", str(incoming),
         "--output", str(output), "--expected", "build", "test",
-    ], check=False)
+    ], check=False, env=context)
     expected_pass = scenario in {"positive", "recovery"}
     assert result.returncode == (0 if expected_pass else 1), scenario
     summary = json.loads((output / "summary.json").read_text())
@@ -109,12 +112,13 @@ class PublisherFixture:
         run = {
             "id": run_id, "name": "Candidate reporting fixture", "status": "completed",
             "conclusion": "success" if passed else "failure", "path": SOURCE_PATH,
-            "run_attempt": 1, "head_sha": sha, "pull_requests": [{"number": 7}],
+            "run_attempt": 1, "head_sha": sha, "event":"pull_request", "head_repository":{"full_name":REPO},
+            "pull_requests": [{"number": 7, "head":{"sha":sha}, "base":{"sha":"c"*40}}],
         }
         evidence_id = run_id + 1000
         summary_id = run_id + 2000
         artifacts = [
-            {"name": "consolidated-quality-1", "id": summary_id,
+            {"name": "consolidated-quality-1", "id": summary_id, "workflow_run":{"id":run_id,"head_sha":sha},
              "expired": False, "size_in_bytes": len(archive)},
             {"name": "engineering-evidence-1", "id": evidence_id,
              "expired": False, "size_in_bytes": 50},
@@ -127,7 +131,7 @@ class PublisherFixture:
             prefix = f"repos/{REPO}"
             if endpoint == f"{prefix}/pulls/7":
                 return json.dumps({
-                    "state": "open",
+                    "state": "open", "base":{"sha":"c"*40}, "merge_commit_sha":"b"*40,
                     "head": {"sha": ("0" * 40 if stale else sha), "repo": {"full_name": REPO}},
                 })
             if endpoint == f"{prefix}/actions/runs/{run_id}":

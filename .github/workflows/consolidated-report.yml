@@ -2,6 +2,14 @@ name: Consolidated engineering report
 on:
   workflow_call:
     inputs:
+      require-details:
+        description: Require run-bound native execution sidecars after producer migration
+        type: boolean
+        default: false
+      coverage-policy:
+        description: Reviewed JSON scope and thresholds required for strict coverage
+        type: string
+        default: ''
       artifact-pattern:
         type: string
         default: quality-report-*
@@ -20,38 +28,1331 @@ jobs:
           mkdir -p reporting/schemas
           cat > reporting/consolidate.py <<'AZESP_PAYLOAD'
           import argparse
+          from datetime import datetime
+          import math
+          import re
+          from collections import Counter
           import html
+          import os
           import json
           from pathlib import Path
           from validate_report import validate
-          
+          from native_reports import verify_native, read_json, same
+
+          # Governance merge 05ab797 selects this separate, immutable validator checkout.
+          KNOWLEDGE_VALIDATOR = "fec8303fa77b1083440b300e3a828627bc8f77b2"
+
+          # Required rule families in the Governance #227 contract. Extra rules are additive.
+          KNOWLEDGE_RULES = {"execution." + key for key in
+                             ("identity", "timing", "fixtures", "repository", "log", "reconcile")}
+          KNOWLEDGE_RULES.add("agents.discovery")
+          KNOWLEDGE_RULES.update("skill." + name for name in
+                                 ("Purpose", "End goal", "Capabilities", "Boundaries", "Discovery", "Continuation"))
+          KNOWLEDGE_RULES.update(prefix + name for prefix in ("document.", "links.") for name in
+                                 ("SKILL.md", "AGENTS.md", "README.md", "ARCHITECTURE.md", "DECISIONS.md",
+                                  "STATUS.md", "HANDOVER.md", "ROADMAP.md", "skills/README.md", "docs/README.md"))
+
+
+          def verify_knowledge(folder, report):
+              """Validate the reviewed knowledge producer before accepting strict bundles."""
+              filename = "knowledge-details.json"
+              if report["artifacts"] != [{"type": "json", "path": filename}]:
+                  raise ValueError("Unexpected knowledge artifacts")
+              data = read_json(folder / filename)
+              if data.get("validatorRevision") != KNOWLEDGE_VALIDATOR:
+                  raise ValueError("Unapproved knowledge validator")
+              check_head(data.get("prHeadSha"))
+              for field, variable in (("repository", "GITHUB_REPOSITORY"), ("sha", "GITHUB_SHA"),
+                                      ("ref", "GITHUB_REF"), ("event", "GITHUB_EVENT_NAME"),
+                                      ("runId", "GITHUB_RUN_ID"), ("attempt", "GITHUB_RUN_ATTEMPT")):
+                  if not os.getenv(variable) or data.get(field) != os.environ[variable]:
+                      raise ValueError("Stale knowledge identity")
+              if data["event"] == "pull_request":
+                  if not os.getenv("PR_HEAD") or data.get("prHeadSha") != os.environ["PR_HEAD"]:
+                      raise ValueError("Stale knowledge PR head")
+              elif data.get("prHeadSha") or not data["omissions"].get("prHeadSha"):
+                  raise ValueError("Missing non-PR explanation")
+              if data["durationMs"] != report["durationMs"] or not data["omissions"].get("validatorOutput"):
+                  raise ValueError("Inconsistent knowledge metadata")
+              rules = data["rules"]
+              ids = {rule["id"] for rule in rules}
+              counts = report["summary"]
+              outcomes = [rule["outcome"] for rule in rules]
+              if (not ids or len(ids) != len(rules) or len(ids) != counts["total"]
+                      or not KNOWLEDGE_RULES <= ids
+                      or set(outcomes) - {"passed", "failed", "unavailable"}
+                      or outcomes.count("passed") != counts["passed"] or counts["skipped"]):
+                  raise ValueError("Inconsistent knowledge rule evidence")
+              if report["qualityGate"]["passed"]:
+                  roles = {"fixtures": "--test", "repository": "."}
+                  if set(data["phases"]) != set(roles) or set(data["checks"]) != set(roles):
+                      raise ValueError("Unexpected knowledge phase set")
+                  previous, finish = interval(data, "startedUtc", "endedUtc")
+                  elapsed = 0
+                  for phase, target in roles.items():
+                      record = data["phases"][phase]
+                      if (data["checks"][phase] != "success" or record["outcome"] != "success"
+                              or type(record["exitCode"]) is not int or record["exitCode"] != 0
+                              or type(record["durationMs"]) is not int or record["durationMs"] < 0
+                              or not all(record.get(k) for k in ("command", "configuration", "startedUtc", "endedUtc"))):
+                          raise ValueError("Invalid knowledge phase")
+                      argv = ["python3", "-I", ".knowledge-validator/scripts/validate-project-knowledge.py", target]
+                      start, end = interval(record, "startedUtc", "endedUtc")
+                      if (record["command"] != argv or record["configuration"] != "isolated-offline"
+                              or start < previous or end > finish):
+                          raise ValueError("Unexpected knowledge execution")
+                      previous = end
+                      elapsed += record["durationMs"]
+                  if elapsed > report["durationMs"] or not all(data.get(k) for k in
+                          ("runnerOS", "architecture", "python", "validatorRevision", "startedUtc", "endedUtc")):
+                      raise ValueError("Incomplete knowledge execution")
+
+
+          def check_head(head):
+              if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+                  if not valid_sha(head) or head != os.environ.get("PR_HEAD"):
+                      raise ValueError("Unverified PR head")
+              elif os.getenv("PR_HEAD") or head is not None:
+                  raise ValueError("Unexpected PR head")
+
+
+          def valid_sha(value):
+              return isinstance(value, str) and re.fullmatch(r"(?!0{40}$)[0-9a-f]{40}", value)
+
+
+          def number(value):
+              return type(value) in (float, int) and math.isfinite(value) and value >= 0
+
+
+          def utc_stamp(value):
+              if not isinstance(value, str) or not re.fullmatch(
+                      r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", value):
+                  raise ValueError("Missing or invalid UTC timestamp")
+              return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+          def interval(record, first="start", last="end"):
+              start, end = utc_stamp(record[first]), utc_stamp(record[last])
+              duration = record["durationMs"]
+              if (type(duration) is not int or duration < 0 or end < start
+                      or abs((end-start).total_seconds()*1000-duration) > 2):
+                  raise ValueError("Execution timing mismatch")
+              return start, end
+
+
+          def verify_test(folder, data, records, report, commands):
+              if set(commands) != {"test"}:
+                  raise ValueError("Unexpected test phase set")
+              phase = commands["test"]
+              interval(phase)
+              args = phase["command"]
+              if not isinstance(args, list) or len(args) != 11 or not isinstance(args[3], str):
+                  raise ValueError("Invalid test command")
+              target = args[3]
+              flag = "--project" if target.endswith(".csproj") else "--solution"
+              if (not re.fullmatch(r"[A-Za-z0-9_./ -]+[.](?:slnx?|csproj)", target)
+                      or target.startswith(("-", "/")) or ".." in Path(target).parts
+                      or args != ["dotnet", "test", flag, target, "--configuration", "Release",
+                                  "--no-build", "--no-restore", "--report-trx", "--results-directory",
+                                  "$RUNNER_TEMP/test-results"] or phase["durationMs"] != report["durationMs"]):
+                  raise ValueError("Unexpected test invocation")
+              ids = set()
+              for case in records:
+                  for field in ("executionId", "testId", "name", "outcome"):
+                      if not isinstance(case[field], str) or not case[field].strip():
+                          raise ValueError("Missing test identity")
+                  if (case["executionId"] in ids or not number(case["durationMs"])
+                          or (case["outcome"] in ("Skipped", "NotExecuted") and
+                              (not isinstance(case.get("skipReason"), str) or not case["skipReason"].strip()))):
+                      raise ValueError("Invalid test record")
+                  ids.add(case["executionId"])
+              histogram = Counter(case["outcome"] for case in records)
+              skipped = histogram["NotExecuted"] + histogram["Skipped"]
+              failed = len(records) - histogram["Passed"] - skipped
+              counts = dict(total=len(records), passed=histogram["Passed"], failed=failed)
+              legacy = read_json(folder / "summary.json")
+              if (not same(data["metrics"], histogram) or not same(legacy, dict(counts, notExecuted=skipped))
+                      or not same(report["summary"], dict(counts, skipped=skipped, warnings=0))
+                      or len(report["findings"]) != min(1000, failed)
+                      or (report["qualityGate"]["passed"] and (failed or phase["exitCode"]))):
+                  raise ValueError("Inconsistent test results")
+
+
+          def verify_build_commands(commands):
+              # Only restore failure may prevent compilation. Never echo untrusted argv.
+              if set(commands) != {"restore", "build"} and not (
+                      set(commands) == {"restore"} and commands["restore"]["exitCode"] != 0):
+                  raise ValueError("Unexpected build phase set")
+              target = None
+              previous = None
+              for phase in ("restore", "build"):
+                  if phase not in commands:
+                      break
+                  record = commands[phase]
+                  args = record["command"]
+                  if (not isinstance(args, list) or len(args) < 4
+                          or not all(isinstance(arg, str) and arg.strip() for arg in args)
+                          or args[:2] != ["dotnet", phase]
+                          or not re.fullmatch(r"[A-Za-z0-9_./ -]+\.(?:slnx?|[cfv]sproj|vbproj|proj)", args[2], re.I)
+                          or args[2].startswith(("-", "/")) or ".." in Path(args[2]).parts):
+                      raise ValueError("Invalid build command")
+                  if target is not None and target != args[2]:
+                      raise ValueError("Build target differs from restore")
+                  target = args[2]
+                  logger = f"-logger:$RUNNER_TEMP/Logger.dll;$RUNNER_TEMP/{phase}.events"
+                  options = [["-c", "Release", "--no-restore", "--nologo", logger]]
+                  if phase == "restore":
+                      options = [[logger], [logger, "-p:NuGetAudit=true", "-p:NuGetAuditMode=all",
+                                            "-p:NuGetAuditLevel=high", "-p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905"]]
+                  if args[3:] not in options:
+                      raise ValueError("Unexpected build command options")
+                  start, end = interval(record)
+                  if previous is not None and start < previous:
+                      raise ValueError("Build timing mismatch")
+                  previous = end
+
+
+          def trusted_coverage_policy(metrics):
+              from details import exclusion_settings
+              policy = json.loads(os.environ.get("COVERAGE_POLICY", ""))
+              if not isinstance(policy, dict) or set(policy) != {
+                      "productionAssemblies", "testAssembly", "coverlet", "lineMinimum", "branchMinimum"}:
+                  raise ValueError("Missing coverage policy")
+              names = policy["productionAssemblies"]
+              test = policy["testAssembly"]
+              filters = policy["coverlet"]
+              if (not isinstance(names, list) or not names or not isinstance(test, str) or not test.strip()
+                      or not all(isinstance(n, str) and n.strip() for n in names)
+                      or len(set(names)) != len(names) or test in names or not isinstance(filters, dict)
+                      or set(filters) - {"include", "exclude", "excludeByFile", "excludeByAttribute", "includeTestAssembly"}
+                      or filters.get("includeTestAssembly") is not False):
+                  raise ValueError("Invalid coverage scope")
+              rules, excluded = exclusion_settings({"platformOptions": {"Coverlet": filters}}, set(names), test)
+              if metrics["productionAssemblies"] != sorted(names) or metrics["exclusions"] != rules:
+                  raise ValueError("Coverage scope differs from caller policy")
+              limits = {}
+              for key in ("lineMinimum", "branchMinimum"):
+                  value = policy[key]
+                  if value is not None:
+                      if not number(value) or value > 100:
+                          raise ValueError("Invalid coverage threshold")
+                      limits[key] = value
+              return set(names) - excluded, limits
+
+
+          def verify_build(records, metrics, report, commands):
+              verify_build_commands(commands)
+              projects, codes, diagnostics = [], Counter(), Counter()
+              for row in records:
+                  kind = row["kind"]
+                  path = row["project"]
+                  if kind == "project":
+                      if (not isinstance(path, str) or not path or not Path(path).suffix.endswith("proj")
+                              or not row["name"] or not number(row["durationMs"])
+                              or type(row["success"]) is not bool
+                              or row["outcome"] != ("Passed" if row["success"] else "Failed")):
+                          raise ValueError("Invalid project execution")
+                      projects.append(row)
+                  elif kind in ("error", "warning") and row["outcome"] == kind and isinstance(row["message"], str):
+                      codes[kind + ":" + str(row["code"])] += 1
+                      diagnostics[path, kind] += 1
+                  else:
+                      raise ValueError("Unexpected build record")
+              for row in projects:
+                  for kind, key in (("warning","projectWarnings"), ("error","projectErrors")):
+                      if type(row[key]) is not int or row[key] != diagnostics[row["project"], kind]:
+                          raise ValueError("Project diagnostic mismatch")
+              passed = sum(p["success"] for p in projects)
+              errors = sum(n for (_, k), n in diagnostics.items() if k == "error")
+              warnings = sum(diagnostics.values()) - errors
+              summary = dict(total=len(projects), passed=passed, failed=len(projects)-passed,
+                             skipped=0, warnings=warnings)
+              expected = dict(projectExecutions=summary, uniqueProjects=len({p["project"] for p in projects}),
+                              compilerWarnings=warnings, compilerErrors=errors, diagnosticCounts=dict(codes))
+              for phase, key in (("restore","restore"), ("build","compile")):
+                  command = commands.get(phase)
+                  expected[key] = "skipped" if command is None else ("success" if command["exitCode"] == 0 else "failure")
+              if (json.dumps(metrics, sort_keys=True) != json.dumps(expected, sort_keys=True)
+                      or report["summary"] != summary
+                      or report["durationMs"] != sum(c["durationMs"] for c in commands.values())):
+                  raise ValueError("Build metrics disagree with execution")
+              if report["qualityGate"]["passed"] and (not projects or errors or summary["failed"]):
+                  raise ValueError("Failed build reported as passing")
+
+
+          def verify_coverage(folder, records, metrics, report):
+              from details import coverage_rows, coverage_totals, coverage_groups, native, observed_classes
+              expected, limits = trusted_coverage_policy(metrics)
+              files = {a["path"] for a in report["artifacts"] if a["type"] == "cobertura"}
+              if not expected or not files or metrics["missingAssemblies"] or report["summary"] != dict(
+                      total=1, passed=1, failed=0, skipped=0, warnings=0):
+                  raise ValueError("Invalid coverage manifest")
+              reconstructed = []
+              for index, metric in enumerate(metrics["reports"]):
+                  filename = metric["report"]
+                  if filename != f"coverage-{index}.xml" or filename not in files:
+                      raise ValueError("Unbound coverage XML")
+                  files.remove(filename)
+                  xml = native(folder / filename)
+                  rows = coverage_rows(xml, expected)
+                  counts = coverage_totals(rows, xml)
+                  for key, count in counts.items():
+                      if type(metric[key]) is not int or count != metric[key]:
+                          raise ValueError("Coverage count mismatch")
+                  for kind, plural in (("line", "lines"), ("branch", "branches")):
+                      valid = counts[plural+"Valid"]
+                      rate = counts[plural+"Covered"]/valid if valid else None
+                      key = kind+"Minimum"
+                      limit = limits.get(key)
+                      if (key in metric) != (key in limits) or (key in limits and (
+                              not number(metric[key]) or metric[key] != limit)):
+                          raise ValueError("Coverage minimum differs from caller policy")
+                      if rate != metric[kind+"Rate"] or (limit is not None and (
+                              not number(limit) or limit > 100 or rate is None or rate*100 < limit)):
+                          raise ValueError("Coverage rate or gate mismatch")
+                  for row in rows:
+                      row["report"] = filename
+                  reconstructed.extend(rows)
+              if (files or records != reconstructed or observed_classes(records) != expected
+                      or coverage_groups(records) != metrics["groups"]):
+                  raise ValueError("Coverage records disagree with native production evidence")
+
+
+          def verify_details(folder, report, category):
+              if category == "knowledge":
+                  return verify_knowledge(folder, report)
+              if category in ("code-quality", "dependency-security", "sbom"):
+                  return verify_native(folder, report)
+              if category not in ("build","test","coverage"):
+                  return
+              declared = {a["path"] for a in report["artifacts"]}
+              required = {category+suffix for suffix in ("-summary.json","-details.json","-report.html","-report.md",".log")}
+              if category in ("build", "coverage"):
+                  required.add("metrics.json")
+              if category == "build":
+                  required.add("restore.log")
+              if category == "test":
+                  required.add("summary.json")
+                  if {"type": "json", "path": "summary.json"} not in report["artifacts"]:
+                      raise ValueError("Missing native summary role")
+              if not required <= declared or any(not (folder/name).stat().st_size for name in required):
+                  raise ValueError("Missing detailed evidence")
+              data = read_json(folder/(category+"-details.json"))
+              records = data.pop("records")
+              if not same(data, read_json(folder/(category+"-summary.json"))) or not isinstance(records,list):
+                  raise ValueError("Inconsistent details")
+              if category in ("build", "coverage"):
+                  downloaded = json.loads((folder / "metrics.json").read_text())
+                  if json.dumps(downloaded, sort_keys=True) != json.dumps(data["metrics"], sort_keys=True):
+                      raise ValueError("Downloadable metrics disagree with details")
+              check_head(data["metadata"].get("prHead"))
+              commands = data["metadata"]["commands"]
+              for command in commands.values():
+                  if type(command["exitCode"]) is not int or not number(command["durationMs"]):
+                      raise ValueError("Invalid command evidence")
+              if category == "build":
+                  verify_build(records, data["metrics"], report, commands)
+              if category == "test":
+                  verify_test(folder, data, records, report, commands)
+              if report["qualityGate"]["passed"]:
+                  if not records or data["errors"] or data["status"] != "PASS":
+                      raise ValueError("Empty successful evidence")
+                  if category == "coverage":
+                      verify_coverage(folder, records, data["metrics"], report)
+                  for phase in {"test":["test"],"build":["restore","build"],"coverage":["coverage"]}[category]:
+                      if data["metadata"]["commands"][phase]["exitCode"] != 0:
+                          raise ValueError("Command failed")
+
+
           def aggregate(root, expected):
-              reports = {}
+              reports, details = {}, {}
               for path in sorted(root.rglob("report.json")):
                   report = validate(path)
                   category = report["category"]
                   if category in reports:
                       raise ValueError("Duplicate report category: " + category)
+                  if os.getenv("REQUIRE_DETAILS") == "true":
+                      if report["runId"] != os.environ["GITHUB_RUN_ID"]:
+                          raise ValueError("Stale run")
+                      verify_details(path.parent, report, category)
+                  sidecar = path.parent / (category + "-summary.json")
+                  if sidecar.exists():
+                      data = json.loads(sidecar.read_text())
+                      metadata = data["metadata"]
+                      for field, key in (("sha","GITHUB_SHA"), ("run","GITHUB_RUN_ID"),
+                                         ("attempt","GITHUB_RUN_ATTEMPT"), ("repository","GITHUB_REPOSITORY")):
+                          if os.getenv(key) and metadata.get(field) != os.environ[key]:
+                              raise ValueError("Stale execution evidence")
+                      if report["runId"] != metadata["run"] or (data["status"] == "PASS") != report["qualityGate"]["passed"]:
+                          raise ValueError("Inconsistent sidecar")
+                      details[category] = {k:data.get(k, []) for k in ("metrics","slowest","errors","failures")}
                   reports[category] = report
               missing = sorted(set(expected) - reports.keys())
               passed = bool(expected) and not missing and all(r["qualityGate"]["passed"] for r in reports.values())
-              return {"schemaVersion": "1.0", "passed": passed, "missing": missing, "reports": list(reports.values())}
-          
+              return {"schemaVersion": "1.0", "identityVersion": 1, "runId": os.getenv("GITHUB_RUN_ID"),
+                      "attempt": os.getenv("GITHUB_RUN_ATTEMPT"), "prHead": os.getenv("PR_HEAD") or None,
+                      "details": details, "repository": os.getenv("GITHUB_REPOSITORY"), "sha": os.getenv("GITHUB_SHA"), "passed": passed, "missing": missing, "reports": list(reports.values())}
+
           def render(result):
-              rows = "".join("<tr><td>" + html.escape(r["category"]) + "</td><td>" + html.escape(r["status"]) + "</td><td>" + str(r["qualityGate"]["passed"]) + "</td></tr>" for r in result["reports"])
-              return '<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineering quality report</title><h1>Engineering quality report</h1><p>Gate: ' + ("PASS" if result["passed"] else "FAIL") + "</p><p>Missing: " + html.escape(", ".join(result["missing"])) + "</p><table><thead><tr><th>Category</th><th>Status</th><th>Gate passed</th></tr></thead><tbody>" + rows + "</tbody></table></html>"
-          
+              rows = []
+              for report in result["reports"]:
+                  name = report["category"]
+                  target = f"reports/{name}/report.json"
+                  if any(a["path"] == "index.html" for a in report["artifacts"]):
+                      target = f"reports/{name}/index.html"
+                  elif name == "knowledge" and any(a["path"] == "knowledge-details.json" for a in report["artifacts"]):
+                      target = "reports/knowledge/knowledge-details.json"
+                  detail = result["details"].get(name, report["summary"])
+                  rows.append(f'<tr><th><a href="{target}">{name}</a></th><td>{report["status"]}</td>'
+                              f'<td>{report["durationMs"]}</td><td><pre>{html.escape(json.dumps(detail, indent=2))}</pre></td></tr>')
+              status = "PASS" if result["passed"] else "FAIL"
+              return ('<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineering quality report</title>'
+                      f'<h1>Engineering quality · {status}</h1><p>{html.escape(str(result["repository"]))} {html.escape(str(result["sha"]))}</p>'
+                      f'<p>Missing: {html.escape(", ".join(result["missing"]))}</p>'
+                      f'<p>{html.escape(result.get("validationFailure", ""))}</p>'
+                      '<p>Open the extracted engineering evidence archive for category links.</p>'
+                      '<table><thead><tr><th>Category</th><th>Status</th><th>Milliseconds</th><th>Metrics</th></tr></thead>'
+                      '<tbody>' + "".join(rows) + '</tbody></table></html>')
+
           if __name__ == "__main__":
               parser = argparse.ArgumentParser()
               parser.add_argument("--input", type=Path, required=True)
               parser.add_argument("--output", type=Path, required=True)
               parser.add_argument("--expected", nargs="+", required=True)
               args = parser.parse_args()
-              result = aggregate(args.input, args.expected)
+              try:
+                  result = aggregate(args.input, args.expected)
+              except Exception as error:
+                  # Preserve a failing diagnosis without echoing untrusted payloads.
+                  result = dict(schemaVersion="1.0", repository=os.getenv("GITHUB_REPOSITORY"),
+                                sha=os.getenv("GITHUB_SHA"), passed=False, missing=args.expected, reports=[],
+                                details={}, validationFailure=type(error).__name__)
               args.output.mkdir(parents=True, exist_ok=True)
               (args.output / "summary.json").write_text(json.dumps(result, indent=2))
               (args.output / "index.html").write_text(render(result))
               raise SystemExit(0 if result["passed"] else 1)
+          AZESP_PAYLOAD
+          cat > reporting/license-policy.json <<'AZESP_PAYLOAD'
+          {
+            "allowed": [
+              "MIT",
+              "Apache-2.0",
+              "BSD-2-Clause",
+              "BSD-3-Clause",
+              "ISC",
+              "0BSD"
+            ],
+            "unknown": "deny",
+            "unlisted": "deny"
+          }
+          AZESP_PAYLOAD
+          cat > reporting/spdx_expression.py <<'AZESP_PAYLOAD'
+          import re
+
+          def permitted(expression, allowed):
+              if not isinstance(expression, str):
+                  return False
+              tokens = re.findall(r"\(|\)|[A-Za-z0-9.+-]+|\S", expression)
+              pos = 0
+              def atom():
+                  nonlocal pos
+                  if pos >= len(tokens):
+                      raise ValueError("Missing operand")
+                  token = tokens[pos]
+                  pos += 1
+                  if token == "(":
+                      value = either()
+                      if pos >= len(tokens) or tokens[pos] != ")":
+                          raise ValueError("Missing closing parenthesis")
+                      pos += 1
+                      return value
+                  if token in ("AND", "OR", "WITH", ")") or not re.fullmatch(r"[A-Za-z0-9.+-]+", token):
+                      raise ValueError("Invalid operand")
+                  return token in allowed
+              def both():
+                  nonlocal pos
+                  value = atom()
+                  while pos < len(tokens) and tokens[pos] == "AND":
+                      pos += 1
+                      rhs = atom()
+                      value = value and rhs
+                  return value
+              def either():
+                  nonlocal pos
+                  value = both()
+                  while pos < len(tokens) and tokens[pos] == "OR":
+                      pos += 1
+                      rhs = both()
+                      value = value or rhs
+                  return value
+              try:
+                  value = either()
+                  return pos == len(tokens) and value
+              except (ValueError, RecursionError):
+                  return False
+          AZESP_PAYLOAD
+          cat > reporting/check_licenses.py <<'AZESP_PAYLOAD'
+          import json
+          import sys
+          from spdx_expression import permitted
+          from pathlib import Path
+
+          def check(bom, policy):
+              if bom.get("bomFormat") != "CycloneDX" or not isinstance(bom.get("components"), list):
+                  raise ValueError("Invalid CycloneDX report")
+              allowed = set(policy["allowed"])
+              findings = []
+              def visit(components):
+                  for component in components:
+                      licenses = component.get("licenses", [])
+                      ids = [entry.get("expression") or entry.get("license", {}).get("id") for entry in licenses]
+                      if not ids or any(not permitted(value, allowed) for value in ids):
+                          findings.append({"component": component["name"], "version": component.get("version"), "licenses": ids, "status": "blocked"})
+                      visit(component.get("components", []))
+              visit(bom["components"])
+              return findings
+
+          if __name__ == "__main__":
+              bom, policy = [json.loads(Path(p).read_text()) for p in sys.argv[1:3]]
+              findings = check(bom, policy)
+              Path(sys.argv[3]).write_text(json.dumps({"passed": not findings, "findings": findings}, indent=2))
+              sys.exit(bool(findings))
+          AZESP_PAYLOAD
+          cat > reporting/export_spdx.py <<'AZESP_PAYLOAD'
+          import hashlib
+          import json
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+
+          def dependency_graph(bom):
+              """Support flat component inventories only, with explicit dependsOn edges."""
+              root = bom["metadata"]["component"]
+              refs = set()
+              if bom.get("services") or bom.get("compositions") or bom.get("formulation"):
+                  raise ValueError("Unsupported inventory graph")
+              for component in [root, *bom["components"]]:
+                  ref = component["bom-ref"]
+                  if not isinstance(ref, str) or not ref.strip() or ref in refs:
+                      raise ValueError("Invalid or duplicate component reference")
+                  if component.get("components") or component.get("pedigree"):
+                      raise ValueError("Nested inventory is unsupported")
+                  refs.add(ref)
+
+              edges = {}
+              if not isinstance(bom["dependencies"], list):
+                  raise ValueError("Expected dependency list")
+              for edge in bom["dependencies"]:
+                  source = edge["ref"]
+                  if set(edge) != {"ref", "dependsOn"} or source not in refs or source in edges:
+                      raise ValueError("Unsupported, unknown or duplicate dependency source")
+                  targets = edge["dependsOn"]
+                  if not isinstance(targets, list) or any(target not in refs for target in targets):
+                      raise ValueError("Unknown dependency target")
+                  if len(set(targets)) != len(targets):
+                      raise ValueError("Duplicate dependency target")
+                  edges[source] = targets
+              if root["bom-ref"] not in edges:
+                  raise ValueError("Missing root dependency record")
+              return edges
+
+
+          def convert(bom):
+              if bom.get("bomFormat") != "CycloneDX":
+                  raise ValueError("Expected CycloneDX")
+              edges = dependency_graph(bom)
+              digest = hashlib.sha256(json.dumps(bom, sort_keys=True).encode()).hexdigest()
+              packages = []
+              relationships = []
+              refs = {}
+              for c in [bom["metadata"]["component"], *bom["components"]]:
+                  sid = "SPDXRef-Package-" + str(len(packages) + 1)
+                  refs[c["bom-ref"]] = sid
+                  licenses = c.get("licenses", [])
+                  declared = " AND ".join("(" + x + ")" for x in [l.get("expression") or l.get("license", {}).get("id") for l in licenses] if x) or "NOASSERTION"
+                  package = {"SPDXID": sid, "name": c["name"], "downloadLocation": "NOASSERTION", "filesAnalyzed": False, "licenseConcluded": "NOASSERTION", "licenseDeclared": declared, "copyrightText": "NOASSERTION"}
+                  if c.get("version"):
+                      package["versionInfo"] = c["version"]
+                  if c.get("purl"):
+                      package["externalRefs"] = [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": c["purl"]}]
+                  packages.append(package)
+                  relationships.append({"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": sid})
+              for source, targets in edges.items():
+                  for target in targets:
+                      relationships.append({"spdxElementId": refs[source], "relationshipType": "DEPENDS_ON",
+                                            "relatedSpdxElement": refs[target]})
+              return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": "Azesp dependency inventory", "documentNamespace": "https://github.com/Azesp/devops/sbom/" + digest, "creationInfo": {"created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "creators": ["Tool: Azesp-SBOM-Exporter-1.0"]}, "packages": packages, "relationships": relationships}
+
+          if __name__ == "__main__":
+              Path(sys.argv[2]).write_text(json.dumps(convert(json.loads(Path(sys.argv[1]).read_text())), indent=2))
+          AZESP_PAYLOAD
+          cat > reporting/native_reports.py <<'AZESP_PAYLOAD'
+          """Strict validation of the shared .NET producers' downloadable projections."""
+          import json
+          from pathlib import Path
+
+          from check_licenses import check
+          from export_spdx import convert, dependency_graph
+
+
+          def unique(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise ValueError("Duplicate native JSON field")
+              return result
+
+
+          def invalid_number(_):
+              raise ValueError("Non-finite native JSON number")
+
+
+          def read_json(path):
+              if path.stat().st_size > 32_000_000:
+                  raise ValueError("Native evidence exceeds limit")
+              return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique,
+                                parse_constant=invalid_number)
+
+
+          def same(left, right):
+              return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
+          def items(value, required=False):
+              if not isinstance(value, list) or (required and not value):
+                  raise ValueError("Invalid native collection")
+              return value
+
+
+          def text(value):
+              if not isinstance(value, str) or not value.strip():
+                  raise ValueError("Invalid native identifier")
+              return value
+
+
+          def quality(folder, roles):
+              if roles != {"evidence-0.json": "json", "evidence-1.sarif": "sarif"}:
+                  raise ValueError("Unexpected analyzer reports")
+              if items(read_json(folder / "evidence-0.json")):
+                  raise ValueError("Formatting changes required")
+              sarif = read_json(folder / "evidence-1.sarif")
+              if sarif["version"] != "1.0.0":
+                  raise ValueError("Unsupported compiler SARIF")
+              findings = []
+              for run in items(sarif["runs"], True):
+                  text(run["tool"]["name"])
+                  text(run["tool"]["version"])
+                  for result in items(run["results"]):
+                      level = result["level"]
+                      if level not in ("note", "none", "warning"):
+                          raise ValueError("Analyzer error or unsupported severity")
+                      findings.append(dict(code=text(result["ruleId"])[:100],
+                                           severity="medium" if level == "warning" else "info",
+                                           message="Inspect SARIF locations and rule help before rebuilding."))
+              return 2, findings, sum(v["severity"] == "medium" for v in findings)
+
+
+          def audit(folder, roles):
+              if roles != {"nuget.json": "json", "metrics.json": "json"}:
+                  raise ValueError("Unexpected audit reports")
+              native = read_json(folder / "nuget.json")
+              if (not same(native["version"], 1) or native["parameters"] != "--vulnerable --include-transitive"
+                      or native.get("problems")):
+                  raise ValueError("Unsupported or incomplete NuGet audit")
+              for source in items(native["sources"], True):
+                  text(source)
+              counts = dict(low=0, moderate=0, high=0, critical=0)
+              findings = []
+              for project in items(native["projects"], True):
+                  text(project["path"])
+                  for framework in items(project.get("frameworks", [])):
+                      text(framework["framework"])
+                      for key, relation in (("topLevelPackages", "direct"), ("transitivePackages", "transitive")):
+                          for package in items(framework.get(key, [])):
+                              name = text(package["id"])
+                              version = text(package["resolvedVersion"])
+                              for problem in items(package["vulnerabilities"], True):
+                                  severity = text(problem["severity"]).lower()
+                                  text(problem["advisoryurl"])
+                                  if severity not in ("low", "moderate"):
+                                      raise ValueError("Blocking or unsupported audit severity")
+                                  counts[severity] += 1
+                                  findings.append(dict(code="NUGET_AUDIT", severity="medium" if severity=="moderate" else severity,
+                                                       message=f"{relation} {name} {version}. Check the advisory in nuget.json and upgrade the owning reference."[:500]))
+              if not same(read_json(folder / "metrics.json"), {"severity": counts}):
+                  raise ValueError("Audit counts disagree")
+              return 1, findings, 0
+
+
+          def sbom(folder, roles):
+              names = ("bom.json", "bom.spdx.json", "license-compliance.json", "dependencies.json")
+              if roles != dict.fromkeys(names, "json"):
+                  raise ValueError("Unexpected inventory reports")
+              bom, spdx, compliance, inventory = (read_json(folder / name) for name in names)
+              if bom["bomFormat"] != "CycloneDX" or bom["specVersion"] != "1.6":
+                  raise ValueError("Unsupported inventory format")
+              root = text(bom["metadata"]["component"]["bom-ref"])
+              edges = dependency_graph(bom)
+              direct = edges[root]
+              referenced = {ref for deps in edges.values() for ref in deps}
+              expected = []
+              for component in items(bom["components"]):
+                  ref = text(component["bom-ref"])
+                  relation = "direct" if ref in direct else "transitive" if ref in referenced else None
+                  expected.append(dict(name=text(component["name"]), version=component.get("version"),
+                                       licenses=component.get("licenses"), relationship=relation,
+                                       source=component.get("purl")))
+              policy = read_json(Path(__file__).with_name("license-policy.json"))
+              if (not same(expected, inventory) or check(bom, policy)
+                      or not same(compliance, {"passed": True, "findings": []})):
+                  raise ValueError("Inventory or license evidence contradicts gate")
+              projection = convert(bom)
+              # The exporter samples the clock independently, all other fields are deterministic.
+              from datetime import datetime
+              created = text(spdx["creationInfo"]["created"])
+              datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
+              projection["creationInfo"]["created"] = created
+              if not same(projection, spdx):
+                  raise ValueError("SPDX projection mismatch")
+              return 3, [], 0
+
+
+          def verify_native(folder, report):
+              # Failed commands can leave partial files. Keep their red envelopes downloadable.
+              if not report["qualityGate"]["passed"]:
+                  return
+              roles = {item["path"]: item["type"] for item in report["artifacts"]}
+              if len(roles) != len(report["artifacts"]):
+                  raise ValueError("Repeated native evidence")
+              verify = {"code-quality": quality, "dependency-security": audit, "sbom": sbom}[report["category"]]
+              total, findings, warnings = verify(folder, roles)
+              counts = dict(total=total, passed=total, failed=0, skipped=0, warnings=warnings)
+              if not same(counts, report["summary"]) or not same(findings[:1000], report["findings"]):
+                  raise ValueError("Native results contradict envelope")
+          AZESP_PAYLOAD
+          cat > reporting/details.py <<'AZESP_PAYLOAD'
+          """Standard-library sidecars for native workflow evidence."""
+          import html
+          import fnmatch
+          import json
+          import os
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          from pathlib import Path
+
+          SENSITIVE = re.compile(
+              r"(?i)cookie\s*:|client[_-]?secret|user\s*id\s*=|database\s*=|host\s*=|signedurl|"
+              r"(?:email|phone|address|ssn|patient|username|full[_ -]?name|first[_ -]?name|last[_ -]?name)\s*[\"']?\s*[:=]|"
+              r"(?:access[_-]?token|refresh[_-]?token|session[_-]?id|sas[_-]?key|signature|credential)|"
+              r"AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.|"
+              r"authorization|bearer |password|passwd|pwd\s*=|secret|api[_-]?key|token\s*[:=]|"
+              r"connectionstring|data source=|server=|accountkey|private key|://|@|github_pat_|"
+              r"gh[pousr]_|AZESP_SYNTHETIC_|(?:/home/|/Users/|\\Users\\)|(?-i:[A-Z_]{3,})=\S|"
+              r"\b(?:\d[ -]?){10,}\b|[a-z0-9+/=_-]{48,}"
+          )
+
+
+          def clean(value):
+              if not isinstance(value, str):
+                  return value
+              if re.fullmatch(r"(?:[0-9]+:)?[a-fA-F0-9-]{36}(?::[a-fA-F0-9-]{36})?", value):
+                  return value
+              value = value.replace(os.getcwd() + "/", "").replace(os.getcwd().lstrip("/") + "/", "")
+              if os.getenv("RUNNER_TEMP"):
+                  value = value.replace(os.environ["RUNNER_TEMP"]+"/", "$RUNNER_TEMP/")
+              value = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", value)
+              if re.search(r"(?i)private key|(?:authorization|password|passwd|secret|token|bearer|credential|cookie)[^\n]{0,12}\n", value):
+                  return "[withheld]"
+              if "PRIVATE KEY" in value.upper():
+                  return "[withheld]"
+              return "\n".join("[withheld]" if SENSITIVE.search(line) or SENSITIVE.search(html.unescape(line))
+                               else line for line in value.split("\n"))
+
+
+          def sanitize(data):
+              if isinstance(data, dict):
+                  return {clean(k): sanitize(v) for k, v in data.items()}
+              if isinstance(data, list):
+                  return [sanitize(v) for v in data]
+              return clean(data)
+
+
+          def native(path):
+              if path.is_symlink() or path.stat().st_size > 64_000_000:
+                  raise ValueError("Unsafe evidence")
+              data = path.read_bytes().decode("utf-8-sig")
+              if "<!DOCTYPE" in data:
+                  raise ValueError("DTD prohibited")
+              return ET.fromstring(data)
+
+
+          def milliseconds(value):
+              if value is None:
+                  return None
+              match = re.fullmatch(r"(?:(\d+)\.)?(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)", value)
+              if not match:
+                  raise ValueError("Invalid duration")
+              days, hours, minutes, seconds = match.groups()
+              return round((((int(days or 0)*24 + int(hours))*60 + int(minutes))*60 + float(seconds))*1000, 4)
+
+
+          def trx(path, number):
+              root = native(path)
+              definitions = {}
+              for test in root.findall("./{*}TestDefinitions/{*}UnitTest"):
+                  execution = test.find("{*}Execution")
+                  key = (test.attrib["id"], execution.get("id") if execution is not None else None)
+                  if key in definitions:
+                      raise ValueError("Duplicate definition")
+                  definitions[key] = test
+              rows, errors, seen = [], [], set()
+              for result in root.findall("./{*}Results//{*}UnitTestResult"):
+                  tid, eid = result.attrib["testId"], result.attrib["executionId"]
+                  definition = definitions.get((tid, eid))
+                  if definition is None:
+                      definition = definitions.get((tid, None))
+                  if not tid or not eid or not result.get("testName"):
+                      errors.append("Missing test identity")
+                  if definition is None or eid in seen:
+                      errors.append("Unresolved or repeated execution")
+                  seen.add(eid)
+                  if definition is None:
+                      definition = ET.Element("Unavailable")
+                  method = definition.find("{*}TestMethod")
+                  attrs = {} if method is None else method.attrib
+                  cls, name = attrs.get("className"), attrs.get("name")
+                  assembly = attrs.get("codeBase") or definition.get("storage")
+                  directory = Path(assembly).parent if assembly else None
+                  candidates = []
+                  if directory and directory.is_relative_to(Path.cwd()) and "bin" in directory.parts:
+                      source = Path(*directory.parts[:directory.parts.index("bin")])
+                      if source.resolve().is_relative_to(Path.cwd()):
+                          candidates = list(source.glob("*.csproj"))
+                  traits = [(p.findtext("{*}Key"), p.findtext("{*}Value")) for p in definition.findall(".//{*}Property")]
+                  categories = [p.get("TestCategory") for p in definition.findall(".//{*}TestCategoryItem")]
+                  message = result.findtext(".//{*}ErrorInfo/{*}Message")
+                  outcome = result.get("outcome", "Unknown")
+                  exception = re.match(r"([\w.]+Exception)\b", message or "")
+                  output = result.findtext(".//{*}StdOut")
+                  rows.append(dict(id=f"{number}:{tid}:{eid}", testId=tid, executionId=eid,
+                                   name=result.get("testName"), qualified=f"{cls}.{name}" if cls and name else None,
+                                   description=definition.findtext("{*}Description") or dict(traits).get("Description"),
+                                   project=str(candidates[0]) if len(candidates)==1 else None, assembly=re.split(r"[/\\]", assembly)[-1] if assembly else None,
+                                   namespace=cls.rpartition(".")[0] if cls else None, className=cls, method=name,
+                                   categories=categories, traits=[list(pair) for pair in traits],
+                                   outcome=outcome, durationMs=milliseconds(result.get("duration")),
+                                   start=result.get("startTime"), end=result.get("endTime"), message=message,
+                                   exception=exception[1] if exception else None, stack=result.findtext(".//{*}StackTrace"),
+                                   skipReason=message or output if outcome in ("NotExecuted", "Skipped") else None,
+                                   stdout=output, stderr=result.findtext(".//{*}StdErr")))
+              counters = root.find("./{*}ResultSummary/{*}Counters")
+              counts = Counter(r["outcome"] for r in rows)
+              result_summary = root.find("./{*}ResultSummary")
+              if result_summary is not None and result_summary.get("outcome") in ("Failed", "Aborted", "Error", "Timeout"):
+                  errors.append("TRX execution did not succeed")
+              if counters is None or not rows:
+                  errors.append("No cases or counters")
+              else:
+                  for key, actual in dict(total=len(rows), passed=counts["Passed"], failed=counts["Failed"],
+                                          notExecuted=counts["NotExecuted"] + counts["Skipped"]).items():
+                      if int(counters.get(key, "-1")) != actual:
+                          errors.append("Counter mismatch " + key)
+              return rows, errors
+
+
+          def save(folder, name, value):
+              (folder / name).write_text(json.dumps(value, indent=2, allow_nan=False))
+
+
+          def render(folder, category, meta, metrics, rows, errors):
+              folder.mkdir(exist_ok=True)
+              rows = sanitize(rows)
+              metrics = sanitize(metrics)
+              status = "FAIL" if errors else "PASS"
+              slow = sorted((r for r in rows if r.get("durationMs") is not None),
+                            key=lambda r: -r["durationMs"])[:10]
+              summary = dict(metadata=meta, metrics=metrics, status=status, errors=errors,
+                             slowest=[{k: r.get(k) for k in ("name", "durationMs", "id")} for r in slow],
+                             withheld="Binary logs, raw TRX and unsafe diagnostics are excluded")
+              summary["failures"] = [dict(name=r.get("name"), outcome=r.get("outcome"), code=r.get("code"))
+                                     for r in rows if r.get("outcome") not in ("Passed","Covered","Skipped","NotExecuted","warning")][:10]
+              save(folder, category+"-summary.json", summary)
+              save(folder, category+"-details.json", dict(summary, records=rows))
+              esc = html.escape
+              overview = esc(json.dumps(summary, indent=2))
+              badges = Counter(r.get("outcome", "Unavailable") for r in rows)
+              badges.update({"Elapsed ms":sum(c["durationMs"] for c in meta.get("commands",{}).values())}
+                            if meta.get("commands") else {})
+              cards = "".join(f"<div><dt>{esc(k)}</dt><dd>{v}</dd></div>" for k,v in badges.items())
+              problems = "".join(f"<li>{esc(e)}</li>" for e in errors)
+              timings = "".join(f'<li>{esc(r.get("name") or "Unavailable")} · {r["durationMs"]} ms</li>' for r in slow)
+              ranking = f"<details><summary>Slowest {len(slow)} executions</summary><ol>{timings}</ol></details>" if slow else ""
+              if category == "coverage":
+                  for item in metrics["reports"]:
+                      for key in ("line","branch"):
+                          rate = item[key+"Rate"]
+                          label = f"{rate:.2%}" if rate is not None else "Unavailable"
+                          cards += f"<div><dt>{key.title()} coverage</dt><dd>{label}</dd></div>"
+              body = []
+              markdown = [f"# {category} {status}", "", "    " + overview.replace("\n", "\n    ")]
+              for row in rows:
+                  detail = esc(json.dumps(row, indent=2))
+                  markdown.append("    " + detail.replace("\n", "\n    "))
+                  values = [row.get(k) for k in ("outcome", "assembly", "durationMs")]
+                  cells = "".join("<td>"+esc(str(v if v is not None else "Unavailable"))+"</td>" for v in values)
+                  description = esc(row.get("description") or "Description unavailable") if category == "test" else ""
+                  body.append(f'<tr>{cells}<td><details><summary>{esc(row.get("name") or "Unavailable")}</summary><pre>{detail}</pre></details>{description}</td></tr>')
+              page = """<!doctype html><html lang="en"><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>body{font:16px system-ui;color:#17324a;max-width:75rem;margin:auto;padding:1rem}
+          table{width:100%;border-collapse:collapse}td,th{padding:.6rem;border-bottom:1px solid #bbc;text-align:left}
+          pre,td{white-space:pre-wrap;overflow-wrap:anywhere}button,input,select{font:inherit;padding:.4rem}
+          dl,nav{display:flex;flex-wrap:wrap;gap:.8rem}dl div{padding:1rem;background:#eaf2fa;border-radius:.4rem}
+          dd{font-size:1.4rem;font-weight:bold;margin:0}nav{margin:1.5rem 0}details{padding:.5rem 0}
+          h1{border-bottom:3px solid #197669;padding-bottom:.6rem}.FAIL{color:#a71610;border-color:currentColor}
+          summary{font-weight:bold}summary,button{cursor:pointer}section{overflow:auto}tr:nth-child(odd){background:#eef6fa}</style>"""
+              page += (f'<title>{category} {status}</title><h1 class="{status}">{category.title()} · {status}</h1>'
+                       f'<p>{esc(meta.get("repository",""))} · <code>{esc(meta.get("sha",""))}</code></p>'
+                       f'<dl>{cards}</dl><ul>{problems}</ul>{ranking}'
+                       f'<details><summary>Execution metadata and metrics</summary><pre>{overview}</pre></details>')
+              page += """<nav><label>Search <input type="search"></label>
+          <label>Outcome <select><option value="">All</option></select></label>
+          <button id="group">Group by assembly</button></nav><section><table><thead><tr>"""
+              page += "".join(f"<th><button>{name}</button></th>" for name in ("Outcome","Assembly","Milliseconds","Execution details"))
+              page += "</tr></thead><tbody>" + "".join(body) + """</tbody></table></section>
+          <script>
+          const table=document.querySelector('tbody'),rows=Array.from(table.rows),
+          search=document.querySelector('input'),filter=document.querySelector('select');
+          for(const v of new Set(rows.map(r=>r.cells[0].textContent)))filter.add(new Option(v,v));
+          function refresh(){for(const r of rows)r.hidden=(filter.value && filter.value!==r.cells[0].textContent)
+          || !r.textContent.toLowerCase().includes(search.value.toLowerCase())}
+          search.oninput=filter.onchange=refresh;
+          let direction=1;
+          function sort(i){rows.sort((a,b)=>direction*(i===2 ? (parseFloat(a.cells[i].textContent)||0)-(parseFloat(b.cells[i].textContent)||0)
+          :a.cells[i].textContent.localeCompare(b.cells[i].textContent)));direction*=-1;for(const r of rows)table.append(r)}
+          document.querySelectorAll('th button').forEach((b,i)=>b.onclick=()=>sort(i));
+          document.querySelector('#group').onclick=()=>sort(1);
+          </script></html>"""
+              (folder / (category+"-report.html")).write_text(page)
+              (folder / (category+"-report.md")).write_text("\n\n".join(markdown))
+              (folder / "index.html").write_text(page)
+
+
+          def publish(folder, category, meta, metrics, rows, errors, counts, findings, tool, duration):
+              render(folder, category, meta, metrics, rows, errors)
+              allowed = {category+suffix for suffix in ("-summary.json","-details.json","-report.md","-report.html",".log")}
+              allowed.update(("index.html","summary.json","metrics.json","restore.log","report.json"))
+              if any(p.is_symlink() or not p.is_file() or (p.name not in allowed and not
+                     (category=="coverage" and re.fullmatch(r"coverage-[0-9]+\.xml",p.name))) for p in folder.iterdir()):
+                  raise ValueError("Unapproved evidence in publication directory")
+              artifacts = [{"path": p.name, "type": {".json":"json", ".html":"html", ".xml":"cobertura"}.get(p.suffix,"other")}
+                           for p in sorted(folder.iterdir()) if p.is_file() and p.name != "report.json"]
+              save(folder, "report.json", dict(schemaVersion="1.0", runId=os.environ["GITHUB_RUN_ID"],
+                   category=category, tool=tool, status="failed" if errors else "passed", durationMs=duration,
+                   summary=counts, findings=findings[:1000], artifacts=artifacts, qualityGate={"passed":not errors}))
+              return bool(errors)
+
+
+          def tests(root, meta, duration, success):
+              rows, errors = [], []
+              folder = root / "test-envelope"
+              folder.mkdir(exist_ok=True)
+              for number, path in enumerate(sorted((root / "test-results").rglob("*.trx"))):
+                  try:
+                      cases, problems = trx(path, number)
+                      rows.extend(cases)
+                      errors.extend(problems)
+                  except (OSError, ValueError, KeyError, ET.ParseError):
+                      errors.append("Malformed TRX")
+              if len({row["executionId"] for row in rows}) != len(rows):
+                  errors.append("Duplicate TRX execution")
+              if not rows or not success:
+                  errors.append("Test execution failed or evidence missing")
+              counts = Counter(r["outcome"] for r in rows)
+              skipped = counts["Skipped"] + counts["NotExecuted"]
+              bad = [r for r in rows if r["outcome"] not in ("Passed", "Skipped", "NotExecuted")]
+              if bad:
+                  errors.append("Failed or unsupported test outcomes")
+              findings = [dict(code="TEST_FAILURE", severity="high",
+                               message=clean(f'{r["name"]} ({r["outcome"]}) {r["message"] or ""}')[:400]) for r in bad]
+              legacy = dict(total=len(rows), passed=counts["Passed"], failed=len(bad), notExecuted=skipped)
+              save(folder, "summary.json", legacy)
+              summary = dict(total=len(rows), passed=counts["Passed"], failed=len(bad), skipped=skipped, warnings=0)
+              return publish(folder, "test", meta, sanitize(counts), rows, errors, summary, findings,
+                             dict(name="dotnet test", version=meta["sdk"]), duration)
+
+
+          def build_events(path, success):
+              events = [json.loads(line) for line in path.read_text().splitlines()]
+              if not events or events[-1] != dict(kind="finish", success=success, pending=0):
+                  raise ValueError("Incomplete build")
+              projects, diagnostics = [], []
+              for event in events[:-1]:
+                  if event["kind"] == "project" and type(event["success"]) is bool and event["durationMs"] >= 0:
+                      project = Path(event["project"])
+                      if project.suffix.endswith("proj") and event.get("targets") in (None, "", "Build", "Rebuild"):
+                          projects.append(dict(event, name=project.stem, assembly=project.name,
+                                               outcome="Passed" if event["success"] else "Failed"))
+                  elif event["kind"] in ("warning", "error"):
+                      diagnostics.append(dict(event, name=event["code"], outcome=event["kind"], assembly=event["project"]))
+                  else:
+                      raise ValueError("Invalid event")
+              return projects, diagnostics
+
+
+          def execute(root, phase, command):
+              import datetime
+              import subprocess
+              import time
+              start = datetime.datetime.now(datetime.timezone.utc)
+              clock = time.monotonic_ns()
+              with (root / (phase+".raw")).open("xb") as log:
+                  result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+              duration = (time.monotonic_ns()-clock)//1000000
+              end = datetime.datetime.now(datetime.timezone.utc)
+              save(root, phase+".command", dict(command=sanitize(command), exitCode=result.returncode,
+                                               start=start.isoformat(), end=end.isoformat(), durationMs=duration))
+              return result.returncode
+
+
+          def metadata(root):
+              import platform
+              import subprocess
+              def version(*args):
+                  raw = subprocess.check_output(["dotnet", *args], text=True).strip()
+                  if args[0] == "msbuild" and re.fullmatch(r"[0-9.]+(?:\+[a-f0-9]+)?",raw):
+                      return raw
+                  return clean(raw)
+              event_path = os.getenv("GITHUB_EVENT_PATH")
+              event = json.loads(Path(event_path).read_text()) if event_path else {}
+              return dict(prHead=event.get("pull_request",{}).get("head",{}).get("sha"), repository=os.environ["GITHUB_REPOSITORY"], branch=clean(os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME")),
+                          sha=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                          os=platform.system(), architecture=platform.machine(), configuration="Release", sdk=version("--version"),
+                          runtime=[line.split(" [")[0] for line in version("--list-runtimes").splitlines()],
+                          msbuild=version("msbuild", "-version", "-nologo"), commands={})
+
+
+          def collect(root, folder, meta, phase):
+              folder.mkdir(exist_ok=True)
+              command = root / (phase+".command")
+              log = root / (phase+".raw")
+              if not command.is_file() or not log.is_file() or not log.stat().st_size:
+                  (folder / (phase+".log")).write_text("Missing output or command did not execute")
+                  return "skipped" if not command.exists() else "failure"
+              (folder / (phase+".log")).write_text(clean(log.read_text(errors="replace")))
+              record = json.loads(command.read_text())
+              meta["commands"][phase] = record
+              return "success" if record["exitCode"] == 0 else "failure"
+
+
+          def builds(root, meta):
+              folder = root / "build-report"
+              restore, compile_status = [collect(root, folder, meta, phase) for phase in ("restore", "build")]
+              errors, projects, diagnostics = [], [], []
+              for phase, state in (("restore", restore), ("build", compile_status)):
+                  if state != "success":
+                      errors.append(phase + " did not succeed")
+                  if state == "skipped":
+                      continue
+                  try:
+                      items, messages = build_events(root / (phase+".events"), state == "success")
+                      diagnostics.extend(messages)
+                      if phase == "build":
+                          projects.extend(items)
+                  except (OSError, ValueError, TypeError, KeyError):
+                      errors.append("Invalid MSBuild evidence for " + phase)
+              for project in projects:
+                  path = Path(project["project"])
+                  if not project.get("framework") and path.resolve().is_relative_to(Path.cwd()) and path.is_file():
+                      try:
+                          frameworks = {n.text for n in native(path).findall(".//TargetFramework") if not n.get("Condition")}
+                          if len(frameworks) == 1:
+                              project["declaredFramework"] = frameworks.pop()
+                      except (ValueError, ET.ParseError):
+                          pass
+              for item in projects:
+                  messages = [d for d in diagnostics if d["project"] == item["project"]]
+                  item["projectWarnings"] = sum(m["kind"] == "warning" for m in messages)
+                  item["projectErrors"] = len(messages) - item["projectWarnings"]
+              if not projects:
+                  errors.append("No project events")
+              codes = Counter(r["kind"]+":"+str(r["code"]) for r in diagnostics)
+              warnings = sum(r["kind"] == "warning" for r in diagnostics)
+              failed = sum(not p["success"] for p in projects)
+              if failed or len(diagnostics) > warnings:
+                  errors.append("Project or diagnostic failure")
+              summary = dict(total=len(projects), passed=len(projects)-failed, failed=failed, skipped=0, warnings=warnings)
+              metrics = dict(uniqueProjects=len({p["project"] for p in projects}), restore=restore, compile=compile_status, compilerWarnings=warnings,
+                             compilerErrors=len(diagnostics)-warnings, diagnosticCounts=codes, projectExecutions=summary)
+              save(folder, "metrics.json", sanitize(metrics))
+              findings = [dict(code=clean(r["code"] or "MSBUILD")[:100], severity="high" if r["kind"]=="error" else "medium",
+                               message=clean(f'{r["project"]} {r["message"]}')[:400]) for r in diagnostics]
+              return publish(folder, "build", meta, metrics, projects+diagnostics, errors, summary, findings,
+                             dict(name="dotnet build", version=meta["sdk"]), sum(c["durationMs"] for c in meta["commands"].values()))
+
+
+
+          def coverage_totals(rows, xml=None):
+              """Count once per assembly/source/line within one report, never per method."""
+              seen = {}
+              for row in rows:
+                  if row["level"] != "class":
+                      continue
+                  branches = {b["line"]: (b["covered"], b["missed"]) for b in row["branches"]}
+                  if len(branches) != len(row["branches"]):
+                      raise ValueError("Duplicate branch evidence")
+                  for hit, numbers in ((True, row["covered"]), (False, row["uncovered"])):
+                      for line in numbers:
+                          key = (row["assembly"], row["source"] or row["className"], line)
+                          value = (hit, *branches.get(line, (0, 0)))
+                          if seen.setdefault(key, value) != value:
+                              raise ValueError("Conflicting line evidence")
+              totals = dict(linesValid=len(seen), linesCovered=sum(v[0] for v in seen.values()),
+                            branchesValid=sum(v[1]+v[2] for v in seen.values()),
+                            branchesCovered=sum(v[1] for v in seen.values()))
+              if xml is not None:
+                  for kind in ("lines", "branches"):
+                      for field in ("valid", "covered"):
+                          if int(xml.attrib[kind+"-"+field]) != totals[kind+field.title()]:
+                              raise ValueError("Cobertura totals disagree with class lines")
+              return totals
+
+
+          def coverage_groups(rows):
+              groups = {}
+              for row in rows:
+                  if row["level"] == "class":
+                      for key in (row["assembly"], row["assembly"]+":"+row["namespace"]):
+                          groups.setdefault(key, []).append(row)
+              result = {}
+              for key, items in groups.items():
+                  counts = coverage_totals(items)
+                  result[key] = dict(covered=counts["linesCovered"], missed=counts["linesValid"]-counts["linesCovered"],
+                                     branchesCovered=counts["branchesCovered"],
+                                     branchesMissed=counts["branchesValid"]-counts["branchesCovered"])
+              return result
+
+
+          def observed_classes(rows):
+              return {r["assembly"] for r in rows if r["level"] == "class" and (r["covered"] or r["uncovered"])}
+
+
+          def coverage_source(filename):
+              # Cobertura can emit the hosted workspace prefix without its leading slash.
+              # Normalize identically when replaying the ZIP outside the producer workspace.
+              if filename:
+                  filename = re.sub(r"^/?home/runner/work/([^/]+)/\1/", "", filename)
+              return clean(filename)
+
+
+          def coverage_rows(xml, production):
+              rows, found = [], set()
+              for package in xml.findall("./packages/package"):
+                  assembly = package.attrib["name"]
+                  for cls in package.findall("./classes/class"):
+                      name = cls.attrib["name"]
+                      for node in [cls, *cls.findall("./methods/method")]:
+                          lines, missed, branches = [], [], []
+                          for line in node.findall("./lines/line"):
+                              number = int(line.attrib["number"])
+                              hits = int(line.attrib["hits"])
+                              if hits < 0 or number < 1:
+                                  raise ValueError("Invalid line")
+                              (lines if hits else missed).append(number)
+                              if line.get("branch", "").lower() == "true":
+                                  match = re.search(r"\((\d+)/(\d+)\)", line.attrib["condition-coverage"])
+                                  if not match or not int(match[2]) or int(match[1]) > int(match[2]):
+                                      raise ValueError("Invalid branches")
+                                  branches.append(dict(line=number, covered=int(match[1]), missed=int(match[2])-int(match[1])))
+                          if node is cls and (lines or missed):
+                              found.add(assembly)
+                          rows.append(dict(name=name if node is cls else name+"."+node.attrib["name"]+node.get("signature", ""),
+                                           assembly=assembly, namespace=name.rpartition(".")[0], className=name,
+                                           level="class" if node is cls else "method", source=coverage_source(cls.get("filename")),
+                                           covered=lines, uncovered=missed, branches=branches,
+                                           outcome="Incomplete" if missed or any(b["missed"] for b in branches) else "Covered"))
+              if not found or not found <= production:
+                  raise ValueError("Production evidence missing")
+              return rows
+
+
+          def production_assemblies(project, assets):
+              """Resolve literal targets or evaluated MSBuild names for imported/conditional layouts."""
+              import subprocess
+              production = set()
+              for library in assets["libraries"].values():
+                  if library["type"] != "project":
+                      continue
+                  relative = library.get("msbuildProject") or library.get("path")
+                  if not relative:
+                      raise ValueError("Project path unavailable")
+                  source = (project.parent/relative.replace(chr(92), "/")).resolve()
+                  if not source.is_relative_to(Path.cwd()) or not source.is_file() or source == project.resolve():
+                      raise ValueError("Untrusted or missing project")
+                  if source.suffix.lower() not in (".csproj",".fsproj",".vbproj"):
+                      raise ValueError("Unsupported production project")
+                  query = subprocess.run(["dotnet","msbuild",str(source),"-nologo","-property:Configuration=Release",
+                                          "-getProperty:AssemblyName,IsTestProject,TargetFrameworks"],
+                                         text=True, capture_output=True, timeout=45)
+                  if query.returncode:
+                      raise ValueError("Cannot evaluate project")
+                  properties = json.loads(query.stdout)["Properties"]
+                  if properties.get("IsTestProject","").lower()=="true":
+                      continue
+                  frameworks = properties.get("TargetFrameworks","").split(";")
+                  for framework in frameworks:
+                      name = properties["AssemblyName"]
+                      if framework:
+                          target = subprocess.run(["dotnet","msbuild",str(source),"-nologo","-property:Configuration=Release",
+                                                   "-property:TargetFramework="+framework,"-getProperty:AssemblyName"],
+                                                  text=True,capture_output=True,timeout=45)
+                          if target.returncode:
+                              raise ValueError("Cannot evaluate target")
+                          name = target.stdout.strip()
+                      if not name or clean(name) != name:
+                          raise ValueError("Missing assembly name")
+                      production.add(name)
+              return production
+
+
+          def exclusion_settings(settings, production, test_name):
+              options = settings.get("platformOptions",{}).get("Coverlet",{})
+              def split(key):
+                  value = options.get(key,"")
+                  values = value.split(",") if isinstance(value,str) else value
+                  if not isinstance(values,list) or not all(isinstance(v,str) for v in values):
+                      raise ValueError("Invalid coverage filter")
+                  return [v.strip() for v in values if v.strip()]
+
+              exclusions, excluded = [], set()
+              include = split("include")
+              if include:
+                  patterns = [re.fullmatch(r"\[([^\]]+)\](.+)", entry) for entry in include]
+                  if not all(patterns):
+                      raise ValueError("Invalid include filter")
+                  excluded.update(name for name in production if not any(fnmatch.fnmatchcase(name, m[1]) for m in patterns))
+                  exclusions.append(dict(pattern=clean(",".join(include)), assemblies=sorted(excluded), reason="Outside Coverlet include in testconfig.json"))
+              for key in ("exclude","excludeByAttribute","excludeByFile"):
+                  for entry in split(key):
+                      affected = []
+                      if key == "exclude":
+                          match = re.fullmatch(r"\[([^\]]+)\](.+)",entry)
+                          if not match:
+                              raise ValueError("Invalid assembly filter")
+                          if match[2]=="*":
+                              affected = sorted(name for name in production if fnmatch.fnmatchcase(name,match[1]))
+                              excluded.update(affected)
+                      exclusions.append(dict(pattern=clean(entry), assemblies=affected, reason="Coverlet "+key+" in testconfig.json"))
+              if options.get("includeTestAssembly") is False:
+                  exclusions.append(dict(pattern=test_name, assemblies=[test_name], reason="includeTestAssembly is false"))
+              return exclusions, excluded
+
+
+          def coverage(root, meta):
+              project = Path(os.environ["PROJECT"])
+              folder = root / "coverage-envelope"
+              folder.mkdir(exist_ok=True)
+              errors, rows, reports, versions = [], [], [], []
+              if os.environ["COVERAGE_OUTCOME"] != "success" or os.environ["TEST_OUTCOME"] != "success":
+                  errors.append("Coverage execution failed")
+              import subprocess
+              exclusions, production, excluded = [], set(), set()
+              try:
+                  assets = json.loads((project.parent/"obj/project.assets.json").read_text())
+                  production = production_assemblies(project, assets)
+                  config = project.parent/"testconfig.json"
+                  settings = json.loads(config.read_text()) if config.exists() else {}
+                  exclusions, excluded = exclusion_settings(settings, production, project.stem)
+                  versions = [k.split("/")[1] for k in assets["libraries"] if k.lower().startswith("coverlet.mtp/")]
+                  if not versions:
+                      errors.append("Missing Coverlet.MTP version")
+                  for index, path in enumerate(sorted((root/"coverage").rglob("coverage.cobertura*.xml"))):
+                      xml = native(path)
+                      current = coverage_rows(xml, production - excluded)
+                      coverage_totals(current, xml)
+                      name = f"coverage-{index}.xml"
+                      rows.extend(dict(row, report=name) for row in current)
+                      metric = dict(report=name)
+                      for kind in ("lines","branches"):
+                          valid = int(xml.attrib[kind+"-valid"])
+                          covered = int(xml.attrib[kind+"-covered"])
+                          if not 0 <= covered <= valid or (kind=="lines" and not valid):
+                              raise ValueError("Invalid coverage")
+                          rate = covered/valid if valid else None
+                          label = "line" if kind=="lines" else "branch"
+                          metric.update({kind+"Valid":valid,kind+"Covered":covered,label+"Rate":rate})
+                          limit = os.getenv(label.upper()+"_MINIMUM","")
+                          if limit:
+                              threshold = float(limit)
+                              metric[label+"Minimum"] = threshold
+                              if not 0 <= threshold <= 100 or rate is None or rate*100 < threshold:
+                                  errors.append(label+" threshold violation")
+                      reports.append(metric)
+                      # Inspect structured values separately from XML syntax and native timestamps.
+                      values = [value for node in xml.iter() for key,value in node.attrib.items()
+                                if not (node is xml and key=="timestamp" and value.isdigit())]
+                      values.extend(xml.itertext())
+                      if all(not SENSITIVE.search(v.replace(str(Path.cwd()).lstrip("/")+"/","")) for v in values) and not re.search(r"<!--|<\?(?!xml )",path.read_text()):
+                          (folder/name).write_bytes(path.read_bytes())
+                      else:
+                          errors.append("Unsafe coverage XML withheld")
+              except (ValueError, OSError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired, ET.ParseError):
+                  errors.append("Invalid coverage or missing production assembly")
+              if not reports:
+                  errors.append("Missing coverage")
+              try:
+                  groups = coverage_groups(rows)
+              except ValueError:
+                  groups = {}
+                  errors.append("Conflicting coverage across reports")
+              observed = observed_classes(rows)
+              missing = sorted(production - excluded - observed)
+              if missing:
+                  errors.append("Referenced production assembly missing")
+              if excluded & observed:
+                  errors.append("Excluded assembly present")
+              metrics = dict(productionAssemblies=sorted(production), reports=reports, groups=groups, exclusions=exclusions, missingAssemblies=missing)
+              save(folder, "metrics.json", sanitize(metrics))
+              duration = root / "coverage-duration-ms"
+              cmd = root/"coverage.command"
+              if cmd.is_file():
+                  meta["commands"]["coverage"] = json.loads(cmd.read_text())
+                  if meta["commands"]["coverage"]["exitCode"] != 0:
+                      errors.append("Coverage command failed")
+              else:
+                  errors.append("Missing coverage command")
+              log = root/"coverage.raw"
+              if log.exists():
+                  (folder/"coverage.log").write_text(clean(log.read_text(errors="replace")))
+              else:
+                  errors.append("Missing coverage log")
+              counts = dict(total=1, passed=int(not errors), failed=int(bool(errors)), skipped=0, warnings=0)
+              return publish(folder, "coverage", meta, metrics, rows, errors, counts,
+                             [dict(code="COVERAGE",severity="high",message=e) for e in errors],
+                             dict(name="Coverlet MTP", version=",".join(versions) or "unknown"),
+                             int(duration.read_text()) if duration.exists() else 0)
+
+
+          def main():
+              root = Path(os.environ["RUNNER_TEMP"])
+              phase = sys.argv[1]
+              if phase == "run":
+                  return execute(root, sys.argv[2], sys.argv[3:])
+              meta = metadata(root)
+              if phase == "coverage":
+                  return coverage(root, meta)
+              if phase == "build":
+                  return builds(root, meta)
+              if phase == "test":
+                  state = collect(root, root / "test-envelope", meta, phase)
+                  return tests(root, meta, meta["commands"].get("test", {}).get("durationMs", 0),
+                               state == "success" and os.environ["TEST_OUTCOME"] == "success")
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
           AZESP_PAYLOAD
           cat > reporting/validate_report.py <<'AZESP_PAYLOAD'
           import json
@@ -268,6 +1569,9 @@ jobs:
           merge-multiple: false
       - name: Aggregate evidence
         env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUIRE_DETAILS: ${{ inputs.require-details }}
+          COVERAGE_POLICY: ${{ inputs.coverage-policy }}
           EXPECTED: ${{ inputs.expected-categories }}
         run: |
           python3 -m venv "$RUNNER_TEMP/report-env"
@@ -292,6 +1596,8 @@ jobs:
                   raise SystemExit("Unvalidated report")
               files.append((report_path, "reports/" + report["category"] + "/report.json"))
               for artifact in report["artifacts"]:
+                  if artifact.get("type")=="trx" or artifact["path"].lower().endswith((".trx",".binlog")):
+                      raise SystemExit("Restricted diagnostic evidence cannot enter this archive")
                   target = (report_path.parent / artifact["path"]).resolve()
                   if not target.is_relative_to(report_path.parent.resolve()) or not target.is_file():
                       raise SystemExit("Invalid artifact path")

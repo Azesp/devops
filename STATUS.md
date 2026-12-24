@@ -36,3 +36,27 @@ Offline probes distinguish HTTP, platform and digest failures. Registry decision
 
 ## #78 observation follow-up
 The reviewed dispatch at 681d504 denied both candidates. Valid public platform digests and fixed redirect failure labels are diagnostic only.
+
+## Reporting #60
+
+Add execution records and offline reporting to shared workflows. Raw TRX withheld. Run python3 reporting/embed_details.py after changing the payload. Requires Governance PR 227 and Sandbox acceptance before adoption.
+
+## Downloaded evidence
+
+The six-category candidate validation in run 51278555228 produced a 39-file bundle. Inspected the extracted JSON, HTML links, logs, production Cobertura and negative test evidence. Browser checks using isolated Chromium and the native records exercised offline search, filtering, timing sort, grouping and expandable rows at 390 pixels. The revised layout and coverage command capture require fresh CI. The independent container fixture failed with three HIGH findings. Do not mark the entire PR green. See docs/detailed-reporting.md for sequencing and remaining migration work.
+
+## Governance #227 integration
+
+Codex interactive, owner-directed, run ID unavailable. Governance merged at 05ab797f9740a4155999f44cb06e998bdcc165fc. The seven-category validation now consumes this reviewed revision. Strict consolidation checks knowledge provenance, rules and phase evidence. The local reporting suite passed 63 tests. See DevOps #84 for current CI and artifact evidence. Independent acceptance and trusted publisher write verification remain pending.
+
+## Independent review corrections for DevOps #84
+
+Codex interactive, owner-directed, run ID unavailable. DEV-84-01 through 05 add strict validator and PR binding, build and native XML reconciliation, and publisher provenance checks. 74 local reporting tests passed. DEV-84-06 remains a trusted live execution decision. No production adoption.
+
+## DevOps #84 reopened findings
+
+Codex interactive, owner-directed, run ID unavailable. DEV-84-03 and DEV-84-04 now require command and UTC evidence, matching downloadable metrics and an independent coverage policy in strict mode. Local reporting tests passed 77/77. Original artifact 17669666438 passed before and after 40 rejected mutations. DEV-84-06 remains open pending owner and independent security authorization.
+
+## DevOps #84 strict native evidence
+
+Codex interactive, owner-directed, run ID unavailable. Review 8002641249 resolved DEV-84-01 through 05 in original scope. DEV-84-07 through 09 add native test, knowledge phase and analyzer, audit and SBOM validation. Local tests passed 83/83. Bundle 17689481104 passed before and after 89 rejected mutations. Independent review and DEV-84-06 remain outstanding.

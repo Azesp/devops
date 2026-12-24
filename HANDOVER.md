@@ -42,3 +42,25 @@ Codex on codex/78-metadata-diagnostics. Reproduce with python3 -B -m unittest di
 
 ## #78 next verification
 Codex branch codex/78-verify-observations. Recheck the 27 offline tests and redirect restrictions. After authorized merge use the reviewed main-only dispatch. No live provider execution, redirect expansion or pin change.
+
+## Reporting #60
+
+Codex interactive. YAML parse and shared build action parity passed. Native execution requires Actions. Disclosure controls and coverage pending. Verify exact-head CI and downloads before acceptance. Independent review required. Order Governance, DevOps, Sandbox, Templates, then consumer pins.
+
+At ce78ae8, DevOps run 51277000659 showed xunit.v3 4.0.4 and the TRX extension 2.5.3 preserve Description as a property and Category as TestCategory. Five cases across three projects, including a skip. The controlled failure retained a trace. Build run 51277000590 exposed CS0246 and project events. The production assembly is SmokePackage while the package ID is Azesp.DevOps.Smoke. Resolve referenced projects through assets and verify real coverage again. Container validation independently reports BusyBox vulnerabilities on alpine:latest. Keep that gate closed. Run python3 -B -m unittest discover -s reporting and regenerate shared workflow payloads with python3 reporting/embed_details.py. No producer pin is approved here.
+
+## Single active PR checkpoint
+
+Resume DevOps #84 only until accepted and merged or explicitly blocked under central Governance #90. Verify the seven-category archive against Governance #227 and the current run, and inspect the current Trivy archive. The earlier BusyBox finding was addressed in d04e584735e5208f62c3bfe744b0b884e30e41b8. Keep the scanner enabled. Run python3 reporting/embed_details.py after consolidator changes. Request independent exact-head review. Keep all downstream adoption parked.
+
+## #84 reviewer follow-up
+
+Review the exact head, inspect the real bundle mutation job and negative build archive, then follow docs/detailed-reporting.md for DEV-84-06. Confirm the owner and security decision before a trusted bot test. Intercepted publisher writes cannot establish live acceptance. Keep all other implementation PRs parked.
+
+## Review 7997373986
+
+Verify the new head in #84 and compare the seven-category ZIP with strict-rejections and negative build evidence. Recheck the caller policy separately from artifacts. Request independent re-review of DEV-84-03 and 04. Keep DEV-84-06 blocked until written owner and independent security approval identifies the disposable target, PR, reviewed immutable caller and publisher, source, operator, permissions, window and cleanup. No change to parked PRs.
+
+## DevOps #84 review 8002641249
+
+Codex interactive, owner-directed, run ID unavailable. Recheck DEV-84-07 through 09 on the latest head using the strict native evidence procedure in docs/detailed-reporting.md. Inspect negative-test-results as well as the seven-category bundle and rejection manifest. Keep DEV-84-06 blocked until technical acceptance and explicitly scoped owner and independent security authorization. No live publisher writes, merge or queue advancement.

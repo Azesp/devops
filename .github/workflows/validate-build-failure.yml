@@ -50,6 +50,9 @@ jobs:
           assert m["compilerErrors"]>0 and m["diagnosticCounts"]["error:CS0246"]>0
           PY
       - name: Verify consolidation rejects failure
+        env:
+          REQUIRE_DETAILS: 'true'
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -m venv "$RUNNER_TEMP/validation-venv"
           source "$RUNNER_TEMP/validation-venv/bin/activate"
@@ -69,6 +72,15 @@ jobs:
         if: always()
         with:
           name: negative-build-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/build-report/
+          path: |
+            ${{ runner.temp }}/build-report/build-summary.json
+            ${{ runner.temp }}/build-report/build-details.json
+            ${{ runner.temp }}/build-report/build-report.html
+            ${{ runner.temp }}/build-report/build-report.md
+            ${{ runner.temp }}/build-report/build.log
+            ${{ runner.temp }}/build-report/index.html
+            ${{ runner.temp }}/build-report/report.json
+            ${{ runner.temp }}/build-report/metrics.json
+            ${{ runner.temp }}/build-report/restore.log
           if-no-files-found: error
           retention-days: 14

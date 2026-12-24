@@ -1,0 +1,17 @@
+bin/
+obj/
+TestResults/
+*.trx
+*.log
+*.binlog
+*.cobertura.xml
+*-envelope/
+*-report.html
+*-report.md
+*-details.json
+*-summary.json
+build-report/
+consolidated/
+evidence-bundle/
+coverage/
+__pycache__/
