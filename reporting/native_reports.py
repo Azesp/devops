@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from check_licenses import check
-from export_spdx import convert
+from export_spdx import convert, dependency_graph
 
 
 def unique(pairs):
@@ -102,12 +102,7 @@ def sbom(folder, roles):
     if bom["bomFormat"] != "CycloneDX" or bom["specVersion"] != "1.6":
         raise ValueError("Unsupported inventory format")
     root = text(bom["metadata"]["component"]["bom-ref"])
-    edges = {}
-    for edge in items(bom["dependencies"], True):
-        ref = text(edge["ref"])
-        if ref in edges:
-            raise ValueError("Duplicate inventory edge")
-        edges[ref] = {text(target) for target in items(edge["dependsOn"])}
+    edges = dependency_graph(bom)
     direct = edges[root]
     referenced = {ref for deps in edges.values() for ref in deps}
     expected = []

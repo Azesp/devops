@@ -1,4 +1,5 @@
 """Replay the current, real seven-category bundle in a disposable directory."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -187,6 +188,25 @@ def verify(root):
     reject([audit / "nuget.json"], lambda d: d["projects"][0].update(frameworks=[
         dict(framework="net10.0", transitivePackages=[dict(id="Fixture", resolvedVersion="1.0",
              vulnerabilities=[dict(severity="High", advisoryurl="https://example.invalid/")])])]), "audit-high")
+    # Reproduce the old lossy exporter. Only its namespace changed when
+    # it silently dropped an undeclared endpoint. Keep the original timestamp.
+    for case in ("dangling-target", "dangling-source"):
+        def dangling(data):
+            if "bomFormat" in data:
+                root_ref = data["metadata"]["component"]["bom-ref"]
+                if case == "dangling-target":
+                    edge = next(e for e in data["dependencies"] if e["ref"] == root_ref)
+                    edge["dependsOn"].append("unlisted-dependency@1.0")
+                else:
+                    data["dependencies"].append(dict(ref="unlisted-dependency@1.0", dependsOn=[root_ref]))
+            else:
+                changed = json.loads((sbom / "bom.json").read_text())
+                digest = hashlib.sha256(json.dumps(changed, sort_keys=True).encode()).hexdigest()
+                data["documentNamespace"] = "https://github.com/Azesp/devops/sbom/" + digest
+
+        reject([sbom / "bom.json", sbom / "bom.spdx.json"], dangling, case)
+    reject([sbom / "bom.json"], lambda d: d["components"].append(d["metadata"]["component"]),
+           "duplicate-component-ref")
     reject([sbom / "bom.json"], lambda d: d.update(components={}), "inventory-shape")
     reject([sbom / "bom.spdx.json"], lambda d: d.update(packages=[]), "spdx-packages")
     reject([sbom / "license-compliance.json"], lambda d: d.update(passed=False), "blocked-license")

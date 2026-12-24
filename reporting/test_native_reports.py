@@ -44,6 +44,29 @@ class NativeReports(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check("dependency-security", files, 1, [finding])
 
+    def test_flat_inventory_graph(self):
+        root = {"name": "App", "bom-ref": "root"}
+        edge = dict(ref="root", dependsOn=[])
+        bom = dict(bomFormat="CycloneDX", specVersion="1.6", components=[],
+                   metadata=dict(component=root), dependencies=[edge])
+        files = {"bom.json": bom, "bom.spdx.json": convert(bom),
+                 "license-compliance.json": dict(passed=True, findings=[]),
+                 "dependencies.json": []}
+        self.check("sbom", files, 3, [])
+        dep = {"name": "Library", "bom-ref": "dep"}
+        for change in [
+            dict(dependencies=[dict(edge, dependsOn=["unlisted-dependency@1.0"])]),
+            dict(dependencies=[edge, dict(edge, ref="unknown")]),
+            dict(dependencies=[edge, edge]),
+            dict(dependencies=[dict(edge, provides=["root"])]),
+            dict(components=[dep], dependencies=[dict(edge, dependsOn=["dep", "dep"])]),
+            dict(components=[root]), dict(components=[dep, dep]),
+            dict(components=[dict(dep, components=[root])]),
+            dict(services=[dep]), dict(dependencies=[]),
+        ]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                convert(dict(bom, **change))
+
     def test_inventory_license_replay(self):
         licenses = [dict(license=dict(id="MIT"))]
         package = {"bom-ref": "dep", "name": "Fixture", "version": "1", "licenses": licenses}
@@ -55,6 +78,17 @@ class NativeReports(unittest.TestCase):
                  "dependencies.json": [dict(name="Fixture", version="1", licenses=licenses,
                                             relationship="direct", source=None)]}
         self.check("sbom", files, 3, [])
+        bom["components"].append(dict(package, **{"bom-ref": "leaf", "name": "Leaf"}))
+        bom["dependencies"].append(dict(ref="dep", dependsOn=["leaf"]))
+        files["dependencies.json"].append(dict(files["dependencies.json"][0],
+                                                name="Leaf", relationship="transitive"))
+        files["bom.spdx.json"] = convert(bom)
+        self.check("sbom", files, 3, [])
+        self.assertEqual([(r["spdxElementId"], r["relatedSpdxElement"])
+                          for r in files["bom.spdx.json"]["relationships"]
+                          if r["relationshipType"] == "DEPENDS_ON"],
+                         [("SPDXRef-Package-1", "SPDXRef-Package-2"),
+                          ("SPDXRef-Package-2", "SPDXRef-Package-3")])
         licenses.clear()
         files["bom.spdx.json"] = convert(bom)
         with self.assertRaises(ValueError):
