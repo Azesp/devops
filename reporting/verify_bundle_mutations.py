@@ -20,12 +20,15 @@ def verify(root):
         originals = {path: path.read_bytes() for path in paths}
         try:
             for path, raw in originals.items():
-                data = json.loads(raw)
-                change(data)
-                path.write_text(json.dumps(data))
+                if change is None:
+                    path.write_text("not-json")
+                else:
+                    data = json.loads(raw)
+                    change(data)
+                    path.write_text(json.dumps(data))
             try:
                 aggregate(root, expected)
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 with tempfile.TemporaryDirectory() as out:
                     result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("consolidate.py")),
                                              "--input", str(root), "--output", out, "--expected", *expected])
@@ -120,6 +123,74 @@ def verify(root):
         reject(copies, lambda d: downgrade(d, True), "zero-coverage-omitted-limit")
     finally:
         xml_path.write_bytes(original)
+    tests = [root / "test/test-summary.json", root / "test/test-details.json"]
+
+    def phase(data):
+        return data["metadata"]["commands"]["test"]
+
+    reject(tests, lambda d: d["metrics"].update(Passed=0, Failed=5), "opposite-outcomes")
+    reject(tests, lambda d: phase(d).update(command=[], start="", end=""), "missing-test-execution")
+    reject(tests, lambda d: phase(d)["command"].append("--filter"), "test-options")
+    reject(tests, lambda d: phase(d).update(end=phase(d)["start"], start=phase(d)["end"]), "test-order")
+    reject(tests, lambda d: phase(d).update(start=""), "test-start")
+    reject(tests, lambda d: phase(d).update(durationMs=phase(d)["durationMs"]+50), "test-time")
+    reject(tests, lambda d: d["metadata"]["commands"].update(extra=phase(d)), "test-phase")
+    reject([root / "test/report.json"], lambda d: d.update(durationMs=d["durationMs"]+1), "test-total")
+    reject([root / "test/summary.json"], lambda d: d.update(notExecuted=0), "native-skips")
+    reject([tests[1]], lambda d: next(r for r in d["records"] if r["outcome"] == "NotExecuted").pop("skipReason"), "skip-reason")
+    reject([tests[1]], lambda d: d["records"][0].update(outcome="Unsupported"), "unknown-outcome")
+
+    def fixture(data):
+        return data["phases"]["fixtures"]
+
+    reject([knowledge], lambda d: fixture(d).update(startedUtc="2099-01-01T00:00:00Z",
+            endedUtc="2000-01-01T00:00:00Z", command=["not-validator"]), "knowledge-counterexample")
+    reject([knowledge], lambda d: fixture(d).update(command=["not-validator"]), "validator-command")
+    reject([knowledge], lambda d: fixture(d).update(configuration="online"), "validator-config")
+    reject([knowledge], lambda d: fixture(d).update(startedUtc=fixture(d)["endedUtc"],
+            endedUtc=fixture(d)["startedUtc"]), "validator-order")
+    reject([knowledge], lambda d: fixture(d).update(durationMs=fixture(d)["durationMs"]+10), "validator-duration")
+    reject([knowledge], lambda d: d["phases"].pop("repository"), "validator-missing")
+    reject([knowledge], lambda d: d["phases"].update(extra=fixture(d)), "validator-extra")
+    reject([knowledge], lambda d: d.update(endedUtc="2099-01-01T00:00:00Z"), "knowledge-duration")
+
+    def move_phase(data, offset):
+        from datetime import timedelta
+        from consolidate import utc_stamp
+        for key in ("startedUtc", "endedUtc"):
+            fixture(data)[key] = (utc_stamp(fixture(data)[key]) + timedelta(seconds=offset)).isoformat()
+
+    def overlap(data):
+        from consolidate import utc_stamp
+        move_phase(data, (utc_stamp(data["phases"]["repository"]["startedUtc"]) -
+                          utc_stamp(fixture(data)["startedUtc"])).total_seconds())
+
+    reject([knowledge], overlap, "validator-overlap")
+    reject([knowledge], lambda d: move_phase(d, -3600), "validator-outside")
+
+    quality, audit, sbom = (root / name for name in ("code-quality", "dependency-security", "sbom"))
+    for folder in (quality, audit, sbom):
+        manifest = folder / "report.json"
+        for role in json.loads(manifest.read_text())["artifacts"]:
+            path = folder / role["path"]
+            reject([path], None, "malformed-" + path.name)
+            reject([manifest], lambda d: d["artifacts"].remove(role), "missing-" + path.name)
+
+    reject([quality / "evidence-0.json"], lambda d: d.append({}), "format-changes")
+    sarif = quality / "evidence-1.sarif"
+    reject([sarif], lambda d: d.update(runs=[]), "missing-compiler")
+    reject([sarif], lambda d: d.update(version="unknown"), "sarif-version")
+    reject([sarif], lambda d: d["runs"][0]["results"].append(dict(ruleId="CS0001", level="error")), "compiler-error")
+    reject([sarif], lambda d: d["runs"][0]["results"].append(dict(ruleId="CS0001", level="warning")), "compiler-count")
+    reject([audit / "nuget.json"], lambda d: d.update(projects=[]), "empty-audit")
+    reject([audit / "metrics.json"], lambda d: d["severity"].update(low=1), "audit-count")
+    reject([audit / "nuget.json"], lambda d: d["projects"][0].update(frameworks=[
+        dict(framework="net10.0", transitivePackages=[dict(id="Fixture", resolvedVersion="1.0",
+             vulnerabilities=[dict(severity="High", advisoryurl="https://example.invalid/")])])]), "audit-high")
+    reject([sbom / "bom.json"], lambda d: d.update(components={}), "inventory-shape")
+    reject([sbom / "bom.spdx.json"], lambda d: d.update(packages=[]), "spdx-packages")
+    reject([sbom / "license-compliance.json"], lambda d: d.update(passed=False), "blocked-license")
+    reject([sbom / "dependencies.json"], lambda d: d.append({}), "extra-dependency")
     assert aggregate(root, expected)["passed"]
     if os.getenv("MUTATION_RESULTS"):
         Path(os.environ["MUTATION_RESULTS"]).write_text(json.dumps(dict(

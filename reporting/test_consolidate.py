@@ -61,14 +61,17 @@ class KnowledgeContractTests(unittest.TestCase):
         roles = ("fixtures", "repository")
         self.data = dict(repository="Azesp/example", ref="refs/pull/1/merge", event="pull_request",
                          sha="a"*40, prHeadSha="b"*40, runId="10", attempt="1", durationMs=100,
-                         startedUtc=stamp, endedUtc=stamp, validatorRevision="fec8303fa77b1083440b300e3a828627bc8f77b2",
+                         startedUtc=stamp, endedUtc="2026-01-01T00:00:00.100Z", validatorRevision="fec8303fa77b1083440b300e3a828627bc8f77b2",
                          runnerOS="Linux", architecture="X64", python="3.12.0",
                          omissions={"validatorOutput":"withheld"},
                          rules=[dict(id=k, outcome="passed") for k in sorted(KNOWLEDGE_RULES)],
                          checks={name:"success" for name in roles},
                          phases={name:dict(exitCode=0, durationMs=20, outcome="success",
-                                           startedUtc=stamp, endedUtc=stamp, command=["validator"],
-                                           configuration="offline") for name in roles})
+                                           startedUtc=f"2026-01-01T00:00:00.0{i}0Z",
+                                           endedUtc=f"2026-01-01T00:00:00.0{i+2}0Z",
+                                           command=["python3", "-I", ".knowledge-validator/scripts/validate-project-knowledge.py",
+                                                    "--test" if name == "fixtures" else "."],
+                                           configuration="isolated-offline") for i, name in zip((1,5), roles)})
         self.report = json.loads((Path(__file__).parent / "examples/dbdeploy.json").read_text())
         self.report.update(category="knowledge", runId="10",
                            artifacts=[dict(type="json", path="knowledge-details.json")])

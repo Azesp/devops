@@ -8,6 +8,7 @@ import os
 import json
 from pathlib import Path
 from validate_report import validate
+from native_reports import verify_native, read_json, same
 
 # Governance merge 05ab797 selects this separate, immutable validator checkout.
 KNOWLEDGE_VALIDATOR = "fec8303fa77b1083440b300e3a828627bc8f77b2"
@@ -28,7 +29,7 @@ def verify_knowledge(folder, report):
     filename = "knowledge-details.json"
     if report["artifacts"] != [{"type": "json", "path": filename}]:
         raise ValueError("Unexpected knowledge artifacts")
-    data = json.loads((folder / filename).read_text())
+    data = read_json(folder / filename)
     if data.get("validatorRevision") != KNOWLEDGE_VALIDATOR:
         raise ValueError("Unapproved knowledge validator")
     check_head(data.get("prHeadSha"))
@@ -54,14 +55,24 @@ def verify_knowledge(folder, report):
             or outcomes.count("passed") != counts["passed"] or counts["skipped"]):
         raise ValueError("Inconsistent knowledge rule evidence")
     if report["qualityGate"]["passed"]:
+        roles = {"fixtures": "--test", "repository": "."}
+        if set(data["phases"]) != set(roles) or set(data["checks"]) != set(roles):
+            raise ValueError("Unexpected knowledge phase set")
+        previous, finish = interval(data, "startedUtc", "endedUtc")
         elapsed = 0
-        for phase in ("fixtures", "repository"):
+        for phase, target in roles.items():
             record = data["phases"][phase]
             if (data["checks"][phase] != "success" or record["outcome"] != "success"
                     or type(record["exitCode"]) is not int or record["exitCode"] != 0
                     or type(record["durationMs"]) is not int or record["durationMs"] < 0
                     or not all(record.get(k) for k in ("command", "configuration", "startedUtc", "endedUtc"))):
                 raise ValueError("Invalid knowledge phase")
+            argv = ["python3", "-I", ".knowledge-validator/scripts/validate-project-knowledge.py", target]
+            start, end = interval(record, "startedUtc", "endedUtc")
+            if (record["command"] != argv or record["configuration"] != "isolated-offline"
+                    or start < previous or end > finish):
+                raise ValueError("Unexpected knowledge execution")
+            previous = end
             elapsed += record["durationMs"]
         if elapsed > report["durationMs"] or not all(data.get(k) for k in
                 ("runnerOS", "architecture", "python", "validatorRevision", "startedUtc", "endedUtc")):
@@ -89,6 +100,53 @@ def utc_stamp(value):
             r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", value):
         raise ValueError("Missing or invalid UTC timestamp")
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def interval(record, first="start", last="end"):
+    start, end = utc_stamp(record[first]), utc_stamp(record[last])
+    duration = record["durationMs"]
+    if (type(duration) is not int or duration < 0 or end < start
+            or abs((end-start).total_seconds()*1000-duration) > 2):
+        raise ValueError("Execution timing mismatch")
+    return start, end
+
+
+def verify_test(folder, data, records, report, commands):
+    if set(commands) != {"test"}:
+        raise ValueError("Unexpected test phase set")
+    phase = commands["test"]
+    interval(phase)
+    args = phase["command"]
+    if not isinstance(args, list) or len(args) != 11 or not isinstance(args[3], str):
+        raise ValueError("Invalid test command")
+    target = args[3]
+    flag = "--project" if target.endswith(".csproj") else "--solution"
+    if (not re.fullmatch(r"[A-Za-z0-9_./ -]+[.](?:slnx?|csproj)", target)
+            or target.startswith(("-", "/")) or ".." in Path(target).parts
+            or args != ["dotnet", "test", flag, target, "--configuration", "Release",
+                        "--no-build", "--no-restore", "--report-trx", "--results-directory",
+                        "$RUNNER_TEMP/test-results"] or phase["durationMs"] != report["durationMs"]):
+        raise ValueError("Unexpected test invocation")
+    ids = set()
+    for case in records:
+        for field in ("executionId", "testId", "name", "outcome"):
+            if not isinstance(case[field], str) or not case[field].strip():
+                raise ValueError("Missing test identity")
+        if (case["executionId"] in ids or not number(case["durationMs"])
+                or (case["outcome"] in ("Skipped", "NotExecuted") and
+                    (not isinstance(case.get("skipReason"), str) or not case["skipReason"].strip()))):
+            raise ValueError("Invalid test record")
+        ids.add(case["executionId"])
+    histogram = Counter(case["outcome"] for case in records)
+    skipped = histogram["NotExecuted"] + histogram["Skipped"]
+    failed = len(records) - histogram["Passed"] - skipped
+    counts = dict(total=len(records), passed=histogram["Passed"], failed=failed)
+    legacy = read_json(folder / "summary.json")
+    if (not same(data["metrics"], histogram) or not same(legacy, dict(counts, notExecuted=skipped))
+            or not same(report["summary"], dict(counts, skipped=skipped, warnings=0))
+            or len(report["findings"]) != min(1000, failed)
+            or (report["qualityGate"]["passed"] and (failed or phase["exitCode"]))):
+        raise ValueError("Inconsistent test results")
 
 
 def verify_build_commands(commands):
@@ -119,11 +177,8 @@ def verify_build_commands(commands):
                                   "-p:NuGetAuditLevel=high", "-p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905"]]
         if args[3:] not in options:
             raise ValueError("Unexpected build command options")
-        start, end = utc_stamp(record["start"]), utc_stamp(record["end"])
-        duration = record["durationMs"]
-        if (type(duration) is not int or duration < 0 or end < start
-                or (previous is not None and start < previous)
-                or abs((end-start).total_seconds()*1000-duration) > 2):
+        start, end = interval(record)
+        if previous is not None and start < previous:
             raise ValueError("Build timing mismatch")
         previous = end
 
@@ -237,6 +292,8 @@ def verify_coverage(folder, records, metrics, report):
 def verify_details(folder, report, category):
     if category == "knowledge":
         return verify_knowledge(folder, report)
+    if category in ("code-quality", "dependency-security", "sbom"):
+        return verify_native(folder, report)
     if category not in ("build","test","coverage"):
         return
     declared = {a["path"] for a in report["artifacts"]}
@@ -245,11 +302,15 @@ def verify_details(folder, report, category):
         required.add("metrics.json")
     if category == "build":
         required.add("restore.log")
+    if category == "test":
+        required.add("summary.json")
+        if {"type": "json", "path": "summary.json"} not in report["artifacts"]:
+            raise ValueError("Missing native summary role")
     if not required <= declared or any(not (folder/name).stat().st_size for name in required):
         raise ValueError("Missing detailed evidence")
-    data = json.loads((folder/(category+"-details.json")).read_text())
+    data = read_json(folder/(category+"-details.json"))
     records = data.pop("records")
-    if data != json.loads((folder/(category+"-summary.json")).read_text()) or not isinstance(records,list):
+    if not same(data, read_json(folder/(category+"-summary.json"))) or not isinstance(records,list):
         raise ValueError("Inconsistent details")
     if category in ("build", "coverage"):
         downloaded = json.loads((folder / "metrics.json").read_text())
@@ -262,18 +323,13 @@ def verify_details(folder, report, category):
             raise ValueError("Invalid command evidence")
     if category == "build":
         verify_build(records, data["metrics"], report, commands)
+    if category == "test":
+        verify_test(folder, data, records, report, commands)
     if report["qualityGate"]["passed"]:
         if not records or data["errors"] or data["status"] != "PASS":
             raise ValueError("Empty successful evidence")
         if category == "coverage":
             verify_coverage(folder, records, data["metrics"], report)
-        if category == "test":
-            counts = report["summary"]
-            passed = sum(case["outcome"] == "Passed" for case in records)
-            skipped = sum(case["outcome"] in ("NotExecuted","Skipped") for case in records)
-            if (len(records) != counts["total"] or passed != counts["passed"] or skipped != counts["skipped"]
-                    or len({case["executionId"] for case in records}) != len(records)):
-                raise ValueError("Test case mismatch")
         for phase in {"test":["test"],"build":["restore","build"],"coverage":["coverage"]}[category]:
             if data["metadata"]["commands"][phase]["exitCode"] != 0:
                 raise ValueError("Command failed")

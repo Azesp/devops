@@ -37,6 +37,7 @@ jobs:
           import json
           from pathlib import Path
           from validate_report import validate
+          from native_reports import verify_native, read_json, same
 
           # Governance merge 05ab797 selects this separate, immutable validator checkout.
           KNOWLEDGE_VALIDATOR = "fec8303fa77b1083440b300e3a828627bc8f77b2"
@@ -57,7 +58,7 @@ jobs:
               filename = "knowledge-details.json"
               if report["artifacts"] != [{"type": "json", "path": filename}]:
                   raise ValueError("Unexpected knowledge artifacts")
-              data = json.loads((folder / filename).read_text())
+              data = read_json(folder / filename)
               if data.get("validatorRevision") != KNOWLEDGE_VALIDATOR:
                   raise ValueError("Unapproved knowledge validator")
               check_head(data.get("prHeadSha"))
@@ -83,14 +84,24 @@ jobs:
                       or outcomes.count("passed") != counts["passed"] or counts["skipped"]):
                   raise ValueError("Inconsistent knowledge rule evidence")
               if report["qualityGate"]["passed"]:
+                  roles = {"fixtures": "--test", "repository": "."}
+                  if set(data["phases"]) != set(roles) or set(data["checks"]) != set(roles):
+                      raise ValueError("Unexpected knowledge phase set")
+                  previous, finish = interval(data, "startedUtc", "endedUtc")
                   elapsed = 0
-                  for phase in ("fixtures", "repository"):
+                  for phase, target in roles.items():
                       record = data["phases"][phase]
                       if (data["checks"][phase] != "success" or record["outcome"] != "success"
                               or type(record["exitCode"]) is not int or record["exitCode"] != 0
                               or type(record["durationMs"]) is not int or record["durationMs"] < 0
                               or not all(record.get(k) for k in ("command", "configuration", "startedUtc", "endedUtc"))):
                           raise ValueError("Invalid knowledge phase")
+                      argv = ["python3", "-I", ".knowledge-validator/scripts/validate-project-knowledge.py", target]
+                      start, end = interval(record, "startedUtc", "endedUtc")
+                      if (record["command"] != argv or record["configuration"] != "isolated-offline"
+                              or start < previous or end > finish):
+                          raise ValueError("Unexpected knowledge execution")
+                      previous = end
                       elapsed += record["durationMs"]
                   if elapsed > report["durationMs"] or not all(data.get(k) for k in
                           ("runnerOS", "architecture", "python", "validatorRevision", "startedUtc", "endedUtc")):
@@ -118,6 +129,53 @@ jobs:
                       r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", value):
                   raise ValueError("Missing or invalid UTC timestamp")
               return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+          def interval(record, first="start", last="end"):
+              start, end = utc_stamp(record[first]), utc_stamp(record[last])
+              duration = record["durationMs"]
+              if (type(duration) is not int or duration < 0 or end < start
+                      or abs((end-start).total_seconds()*1000-duration) > 2):
+                  raise ValueError("Execution timing mismatch")
+              return start, end
+
+
+          def verify_test(folder, data, records, report, commands):
+              if set(commands) != {"test"}:
+                  raise ValueError("Unexpected test phase set")
+              phase = commands["test"]
+              interval(phase)
+              args = phase["command"]
+              if not isinstance(args, list) or len(args) != 11 or not isinstance(args[3], str):
+                  raise ValueError("Invalid test command")
+              target = args[3]
+              flag = "--project" if target.endswith(".csproj") else "--solution"
+              if (not re.fullmatch(r"[A-Za-z0-9_./ -]+[.](?:slnx?|csproj)", target)
+                      or target.startswith(("-", "/")) or ".." in Path(target).parts
+                      or args != ["dotnet", "test", flag, target, "--configuration", "Release",
+                                  "--no-build", "--no-restore", "--report-trx", "--results-directory",
+                                  "$RUNNER_TEMP/test-results"] or phase["durationMs"] != report["durationMs"]):
+                  raise ValueError("Unexpected test invocation")
+              ids = set()
+              for case in records:
+                  for field in ("executionId", "testId", "name", "outcome"):
+                      if not isinstance(case[field], str) or not case[field].strip():
+                          raise ValueError("Missing test identity")
+                  if (case["executionId"] in ids or not number(case["durationMs"])
+                          or (case["outcome"] in ("Skipped", "NotExecuted") and
+                              (not isinstance(case.get("skipReason"), str) or not case["skipReason"].strip()))):
+                      raise ValueError("Invalid test record")
+                  ids.add(case["executionId"])
+              histogram = Counter(case["outcome"] for case in records)
+              skipped = histogram["NotExecuted"] + histogram["Skipped"]
+              failed = len(records) - histogram["Passed"] - skipped
+              counts = dict(total=len(records), passed=histogram["Passed"], failed=failed)
+              legacy = read_json(folder / "summary.json")
+              if (not same(data["metrics"], histogram) or not same(legacy, dict(counts, notExecuted=skipped))
+                      or not same(report["summary"], dict(counts, skipped=skipped, warnings=0))
+                      or len(report["findings"]) != min(1000, failed)
+                      or (report["qualityGate"]["passed"] and (failed or phase["exitCode"]))):
+                  raise ValueError("Inconsistent test results")
 
 
           def verify_build_commands(commands):
@@ -148,11 +206,8 @@ jobs:
                                             "-p:NuGetAuditLevel=high", "-p:WarningsAsErrors=NU1903%3BNU1904%3BNU1900%3BNU1905"]]
                   if args[3:] not in options:
                       raise ValueError("Unexpected build command options")
-                  start, end = utc_stamp(record["start"]), utc_stamp(record["end"])
-                  duration = record["durationMs"]
-                  if (type(duration) is not int or duration < 0 or end < start
-                          or (previous is not None and start < previous)
-                          or abs((end-start).total_seconds()*1000-duration) > 2):
+                  start, end = interval(record)
+                  if previous is not None and start < previous:
                       raise ValueError("Build timing mismatch")
                   previous = end
 
@@ -266,6 +321,8 @@ jobs:
           def verify_details(folder, report, category):
               if category == "knowledge":
                   return verify_knowledge(folder, report)
+              if category in ("code-quality", "dependency-security", "sbom"):
+                  return verify_native(folder, report)
               if category not in ("build","test","coverage"):
                   return
               declared = {a["path"] for a in report["artifacts"]}
@@ -274,11 +331,15 @@ jobs:
                   required.add("metrics.json")
               if category == "build":
                   required.add("restore.log")
+              if category == "test":
+                  required.add("summary.json")
+                  if {"type": "json", "path": "summary.json"} not in report["artifacts"]:
+                      raise ValueError("Missing native summary role")
               if not required <= declared or any(not (folder/name).stat().st_size for name in required):
                   raise ValueError("Missing detailed evidence")
-              data = json.loads((folder/(category+"-details.json")).read_text())
+              data = read_json(folder/(category+"-details.json"))
               records = data.pop("records")
-              if data != json.loads((folder/(category+"-summary.json")).read_text()) or not isinstance(records,list):
+              if not same(data, read_json(folder/(category+"-summary.json"))) or not isinstance(records,list):
                   raise ValueError("Inconsistent details")
               if category in ("build", "coverage"):
                   downloaded = json.loads((folder / "metrics.json").read_text())
@@ -291,18 +352,13 @@ jobs:
                       raise ValueError("Invalid command evidence")
               if category == "build":
                   verify_build(records, data["metrics"], report, commands)
+              if category == "test":
+                  verify_test(folder, data, records, report, commands)
               if report["qualityGate"]["passed"]:
                   if not records or data["errors"] or data["status"] != "PASS":
                       raise ValueError("Empty successful evidence")
                   if category == "coverage":
                       verify_coverage(folder, records, data["metrics"], report)
-                  if category == "test":
-                      counts = report["summary"]
-                      passed = sum(case["outcome"] == "Passed" for case in records)
-                      skipped = sum(case["outcome"] in ("NotExecuted","Skipped") for case in records)
-                      if (len(records) != counts["total"] or passed != counts["passed"] or skipped != counts["skipped"]
-                              or len({case["executionId"] for case in records}) != len(records)):
-                          raise ValueError("Test case mismatch")
                   for phase in {"test":["test"],"build":["restore","build"],"coverage":["coverage"]}[category]:
                       if data["metadata"]["commands"][phase]["exitCode"] != 0:
                           raise ValueError("Command failed")
@@ -375,6 +431,285 @@ jobs:
               (args.output / "summary.json").write_text(json.dumps(result, indent=2))
               (args.output / "index.html").write_text(render(result))
               raise SystemExit(0 if result["passed"] else 1)
+          AZESP_PAYLOAD
+          cat > reporting/license-policy.json <<'AZESP_PAYLOAD'
+          {
+            "allowed": [
+              "MIT",
+              "Apache-2.0",
+              "BSD-2-Clause",
+              "BSD-3-Clause",
+              "ISC",
+              "0BSD"
+            ],
+            "unknown": "deny",
+            "unlisted": "deny"
+          }
+          AZESP_PAYLOAD
+          cat > reporting/spdx_expression.py <<'AZESP_PAYLOAD'
+          import re
+
+          def permitted(expression, allowed):
+              if not isinstance(expression, str):
+                  return False
+              tokens = re.findall(r"\(|\)|[A-Za-z0-9.+-]+|\S", expression)
+              pos = 0
+              def atom():
+                  nonlocal pos
+                  if pos >= len(tokens):
+                      raise ValueError("Missing operand")
+                  token = tokens[pos]
+                  pos += 1
+                  if token == "(":
+                      value = either()
+                      if pos >= len(tokens) or tokens[pos] != ")":
+                          raise ValueError("Missing closing parenthesis")
+                      pos += 1
+                      return value
+                  if token in ("AND", "OR", "WITH", ")") or not re.fullmatch(r"[A-Za-z0-9.+-]+", token):
+                      raise ValueError("Invalid operand")
+                  return token in allowed
+              def both():
+                  nonlocal pos
+                  value = atom()
+                  while pos < len(tokens) and tokens[pos] == "AND":
+                      pos += 1
+                      rhs = atom()
+                      value = value and rhs
+                  return value
+              def either():
+                  nonlocal pos
+                  value = both()
+                  while pos < len(tokens) and tokens[pos] == "OR":
+                      pos += 1
+                      rhs = both()
+                      value = value or rhs
+                  return value
+              try:
+                  value = either()
+                  return pos == len(tokens) and value
+              except (ValueError, RecursionError):
+                  return False
+          AZESP_PAYLOAD
+          cat > reporting/check_licenses.py <<'AZESP_PAYLOAD'
+          import json
+          import sys
+          from spdx_expression import permitted
+          from pathlib import Path
+
+          def check(bom, policy):
+              if bom.get("bomFormat") != "CycloneDX" or not isinstance(bom.get("components"), list):
+                  raise ValueError("Invalid CycloneDX report")
+              allowed = set(policy["allowed"])
+              findings = []
+              def visit(components):
+                  for component in components:
+                      licenses = component.get("licenses", [])
+                      ids = [entry.get("expression") or entry.get("license", {}).get("id") for entry in licenses]
+                      if not ids or any(not permitted(value, allowed) for value in ids):
+                          findings.append({"component": component["name"], "version": component.get("version"), "licenses": ids, "status": "blocked"})
+                      visit(component.get("components", []))
+              visit(bom["components"])
+              return findings
+
+          if __name__ == "__main__":
+              bom, policy = [json.loads(Path(p).read_text()) for p in sys.argv[1:3]]
+              findings = check(bom, policy)
+              Path(sys.argv[3]).write_text(json.dumps({"passed": not findings, "findings": findings}, indent=2))
+              sys.exit(bool(findings))
+          AZESP_PAYLOAD
+          cat > reporting/export_spdx.py <<'AZESP_PAYLOAD'
+          import hashlib
+          import json
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          def convert(bom):
+              if bom.get("bomFormat") != "CycloneDX":
+                  raise ValueError("Expected CycloneDX")
+              digest = hashlib.sha256(json.dumps(bom, sort_keys=True).encode()).hexdigest()
+              packages = []
+              relationships = []
+              refs = {}
+              def visit(components):
+                  for c in components:
+                      sid = "SPDXRef-Package-" + str(len(packages) + 1)
+                      ref = c.get("bom-ref")
+                      if ref:
+                          refs[ref] = sid
+                      licenses = c.get("licenses", [])
+                      declared = " AND ".join("(" + x + ")" for x in [l.get("expression") or l.get("license", {}).get("id") for l in licenses] if x) or "NOASSERTION"
+                      package = {"SPDXID": sid, "name": c["name"], "downloadLocation": "NOASSERTION", "filesAnalyzed": False, "licenseConcluded": "NOASSERTION", "licenseDeclared": declared, "copyrightText": "NOASSERTION"}
+                      if c.get("version"):
+                          package["versionInfo"] = c["version"]
+                      if c.get("purl"):
+                          package["externalRefs"] = [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": c["purl"]}]
+                      packages.append(package)
+                      relationships.append({"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": sid})
+                      visit(c.get("components", []))
+              root = bom.get("metadata", {}).get("component")
+              if root:
+                  visit([root])
+              visit(bom.get("components", []))
+              if not packages:
+                  raise ValueError("SBOM has no project or dependency components")
+              for d in bom.get("dependencies", []):
+                  for target in d.get("dependsOn", []):
+                      if d.get("ref") in refs and target in refs:
+                          relationships.append({"spdxElementId": refs[d["ref"]], "relationshipType": "DEPENDS_ON", "relatedSpdxElement": refs[target]})
+              return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": "Azesp dependency inventory", "documentNamespace": "https://github.com/Azesp/devops/sbom/" + digest, "creationInfo": {"created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "creators": ["Tool: Azesp-SBOM-Exporter-1.0"]}, "packages": packages, "relationships": relationships}
+
+          if __name__ == "__main__":
+              Path(sys.argv[2]).write_text(json.dumps(convert(json.loads(Path(sys.argv[1]).read_text())), indent=2))
+          AZESP_PAYLOAD
+          cat > reporting/native_reports.py <<'AZESP_PAYLOAD'
+          """Strict validation of the shared .NET producers' downloadable projections."""
+          import json
+          from pathlib import Path
+
+          from check_licenses import check
+          from export_spdx import convert
+
+
+          def unique(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise ValueError("Duplicate native JSON field")
+              return result
+
+
+          def invalid_number(_):
+              raise ValueError("Non-finite native JSON number")
+
+
+          def read_json(path):
+              if path.stat().st_size > 32_000_000:
+                  raise ValueError("Native evidence exceeds limit")
+              return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique,
+                                parse_constant=invalid_number)
+
+
+          def same(left, right):
+              return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
+          def items(value, required=False):
+              if not isinstance(value, list) or (required and not value):
+                  raise ValueError("Invalid native collection")
+              return value
+
+
+          def text(value):
+              if not isinstance(value, str) or not value.strip():
+                  raise ValueError("Invalid native identifier")
+              return value
+
+
+          def quality(folder, roles):
+              if roles != {"evidence-0.json": "json", "evidence-1.sarif": "sarif"}:
+                  raise ValueError("Unexpected analyzer reports")
+              if items(read_json(folder / "evidence-0.json")):
+                  raise ValueError("Formatting changes required")
+              sarif = read_json(folder / "evidence-1.sarif")
+              if sarif["version"] != "1.0.0":
+                  raise ValueError("Unsupported compiler SARIF")
+              findings = []
+              for run in items(sarif["runs"], True):
+                  text(run["tool"]["name"])
+                  text(run["tool"]["version"])
+                  for result in items(run["results"]):
+                      level = result["level"]
+                      if level not in ("note", "none", "warning"):
+                          raise ValueError("Analyzer error or unsupported severity")
+                      findings.append(dict(code=text(result["ruleId"])[:100],
+                                           severity="medium" if level == "warning" else "info",
+                                           message="Inspect SARIF locations and rule help before rebuilding."))
+              return 2, findings, sum(v["severity"] == "medium" for v in findings)
+
+
+          def audit(folder, roles):
+              if roles != {"nuget.json": "json", "metrics.json": "json"}:
+                  raise ValueError("Unexpected audit reports")
+              native = read_json(folder / "nuget.json")
+              if (not same(native["version"], 1) or native["parameters"] != "--vulnerable --include-transitive"
+                      or native.get("problems")):
+                  raise ValueError("Unsupported or incomplete NuGet audit")
+              for source in items(native["sources"], True):
+                  text(source)
+              counts = dict(low=0, moderate=0, high=0, critical=0)
+              findings = []
+              for project in items(native["projects"], True):
+                  text(project["path"])
+                  for framework in items(project.get("frameworks", [])):
+                      text(framework["framework"])
+                      for key, relation in (("topLevelPackages", "direct"), ("transitivePackages", "transitive")):
+                          for package in items(framework.get(key, [])):
+                              name = text(package["id"])
+                              version = text(package["resolvedVersion"])
+                              for problem in items(package["vulnerabilities"], True):
+                                  severity = text(problem["severity"]).lower()
+                                  text(problem["advisoryurl"])
+                                  if severity not in ("low", "moderate"):
+                                      raise ValueError("Blocking or unsupported audit severity")
+                                  counts[severity] += 1
+                                  findings.append(dict(code="NUGET_AUDIT", severity="medium" if severity=="moderate" else severity,
+                                                       message=f"{relation} {name} {version}. Check the advisory in nuget.json and upgrade the owning reference."[:500]))
+              if not same(read_json(folder / "metrics.json"), {"severity": counts}):
+                  raise ValueError("Audit counts disagree")
+              return 1, findings, 0
+
+
+          def sbom(folder, roles):
+              names = ("bom.json", "bom.spdx.json", "license-compliance.json", "dependencies.json")
+              if roles != dict.fromkeys(names, "json"):
+                  raise ValueError("Unexpected inventory reports")
+              bom, spdx, compliance, inventory = (read_json(folder / name) for name in names)
+              if bom["bomFormat"] != "CycloneDX" or bom["specVersion"] != "1.6":
+                  raise ValueError("Unsupported inventory format")
+              root = text(bom["metadata"]["component"]["bom-ref"])
+              edges = {}
+              for edge in items(bom["dependencies"], True):
+                  ref = text(edge["ref"])
+                  if ref in edges:
+                      raise ValueError("Duplicate inventory edge")
+                  edges[ref] = {text(target) for target in items(edge["dependsOn"])}
+              direct = edges[root]
+              referenced = {ref for deps in edges.values() for ref in deps}
+              expected = []
+              for component in items(bom["components"]):
+                  ref = text(component["bom-ref"])
+                  relation = "direct" if ref in direct else "transitive" if ref in referenced else None
+                  expected.append(dict(name=text(component["name"]), version=component.get("version"),
+                                       licenses=component.get("licenses"), relationship=relation,
+                                       source=component.get("purl")))
+              policy = read_json(Path(__file__).with_name("license-policy.json"))
+              if (not same(expected, inventory) or check(bom, policy)
+                      or not same(compliance, {"passed": True, "findings": []})):
+                  raise ValueError("Inventory or license evidence contradicts gate")
+              projection = convert(bom)
+              # The exporter samples the clock independently, all other fields are deterministic.
+              from datetime import datetime
+              created = text(spdx["creationInfo"]["created"])
+              datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
+              projection["creationInfo"]["created"] = created
+              if not same(projection, spdx):
+                  raise ValueError("SPDX projection mismatch")
+              return 3, [], 0
+
+
+          def verify_native(folder, report):
+              # Failed commands can leave partial files. Keep their red envelopes downloadable.
+              if not report["qualityGate"]["passed"]:
+                  return
+              roles = {item["path"]: item["type"] for item in report["artifacts"]}
+              if len(roles) != len(report["artifacts"]):
+                  raise ValueError("Repeated native evidence")
+              verify = {"code-quality": quality, "dependency-security": audit, "sbom": sbom}[report["category"]]
+              total, findings, warnings = verify(folder, roles)
+              counts = dict(total=total, passed=total, failed=0, skipped=0, warnings=warnings)
+              if not same(counts, report["summary"]) or not same(findings[:1000], report["findings"]):
+                  raise ValueError("Native results contradict envelope")
           AZESP_PAYLOAD
           cat > reporting/details.py <<'AZESP_PAYLOAD'
           """Standard-library sidecars for native workflow evidence."""

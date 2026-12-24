@@ -56,3 +56,7 @@ Codex interactive, owner-directed, run ID unavailable. DEV-84-01 through 05 add 
 ## DevOps #84 reopened findings
 
 Codex interactive, owner-directed, run ID unavailable. DEV-84-03 and DEV-84-04 now require command and UTC evidence, matching downloadable metrics and an independent coverage policy in strict mode. Local reporting tests passed 77/77. Original artifact 17669666438 passed before and after 40 rejected mutations. DEV-84-06 remains open pending owner and independent security authorization.
+
+## DevOps #84 strict native evidence
+
+Codex interactive, owner-directed, run ID unavailable. Review 8002641249 resolved DEV-84-01 through 05 in original scope. DEV-84-07 through 09 add native test, knowledge phase and analyzer, audit and SBOM validation. Local tests passed 83/83. Bundle 17689481104 passed before and after 89 rejected mutations. Independent review and DEV-84-06 remain outstanding.

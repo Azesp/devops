@@ -26,11 +26,12 @@ if __name__ == "__main__":
     path = workflows / "consolidated-report.yml"
     prefix, rest = path.read_text().split("cat > reporting/consolidate.py <<'AZESP_PAYLOAD'\n", 1)
     suffix = rest.split("          AZESP_PAYLOAD\n", 1)[1]
-    if suffix.startswith("          cat > reporting/details.py "):
-        suffix = suffix.split("          AZESP_PAYLOAD\n", 1)[1]
-    helper = (base / "reporting/details.py").read_text().rstrip()
-    suffix = ("          cat > reporting/details.py <<'AZESP_PAYLOAD'\n"
-              + textwrap.indent(helper, " "*10) + "\n          AZESP_PAYLOAD\n" + suffix)
+    suffix = "          cat > reporting/validate_report.py " + suffix.split("          cat > reporting/validate_report.py ", 1)[1]
+    for name in ("details.py", "native_reports.py", "export_spdx.py", "check_licenses.py",
+                 "spdx_expression.py", "license-policy.json"):
+        helper = (base / "reporting" / name).read_text().rstrip()
+        suffix = (f"          cat > reporting/{name} <<'AZESP_PAYLOAD'\n"
+                  + textwrap.indent(helper, " "*10) + "\n          AZESP_PAYLOAD\n" + suffix)
     source = (base / "reporting/consolidate.py").read_text().rstrip()
     path.write_text(prefix + "cat > reporting/consolidate.py <<'AZESP_PAYLOAD'\n"
                     + textwrap.indent(source, " "*10) + "\n          AZESP_PAYLOAD\n" + suffix)

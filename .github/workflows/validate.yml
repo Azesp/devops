@@ -42,7 +42,7 @@ jobs:
           AZESP_TEST_FAILURE: '1'
         run: |
           set -euo pipefail
-          if python3 -I reporting/details.py run test dotnet test --project test-report-smoke/TestReportSmoke.csproj --report-trx --results-directory "$RUNNER_TEMP/test-results"; then
+          if python3 -I reporting/details.py run test dotnet test --project test-report-smoke/TestReportSmoke.csproj --configuration Release --no-build --no-restore --report-trx --results-directory "$RUNNER_TEMP/test-results"; then
             echo "Expected test failure"
             exit 1
           fi
@@ -64,6 +64,24 @@ jobs:
           report = json.loads((folder / "report.json").read_text())
           assert not report["qualityGate"]["passed"] and report["findings"]
           assert not list(folder.rglob("*.trx"))
+          PY
+      - name: Reconcile failed native execution without dropping diagnostics
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUIRE_DETAILS: 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verify"
+          "$RUNNER_TEMP/verify/bin/pip" install -r reporting/requirements.txt
+          rc=0
+          "$RUNNER_TEMP/verify/bin/python" reporting/consolidate.py --input "$RUNNER_TEMP/test-envelope" --expected test --output "$RUNNER_TEMP/negative" || rc=$?
+          test "$rc" -eq 1
+          python3 - <<'PY'
+          import json, os, pathlib
+          folder = pathlib.Path(os.environ["RUNNER_TEMP"])
+          result = json.loads((folder / "negative/summary.json").read_text())
+          assert result["passed"] is False and not result["missing"]
+          assert result["reports"] == [json.loads((folder / "test-envelope/report.json").read_text())]
+          assert result["details"]["test"]["failures"][0]["outcome"] == "Failed"
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
