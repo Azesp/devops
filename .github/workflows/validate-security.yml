@@ -7,19 +7,20 @@ permissions:
   contents: read
 jobs:
   audit:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-security.yml
     with:
       solution: smoke-package/SmokePackage.csproj
   consolidate-adapter:
     needs: audit
-    if: always()
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always())
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: dependency-security
       artifact-pattern: quality-report-dependency-security-*
   verify-adapter:
     needs: [audit, consolidate-adapter]
-    if: always()
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always())
     runs-on: ubuntu-latest
     env:
       GATE: ${{ needs.audit.result }}

@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   verify:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

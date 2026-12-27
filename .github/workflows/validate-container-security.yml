@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   fixture:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -22,6 +23,7 @@ jobs:
           echo "target=$target" >> "$GITHUB_OUTPUT"
           printf 'Fixture scanner: %s\nFixture target: %s\n' "$scanner" "$target" >> "$GITHUB_STEP_SUMMARY"
   investigate:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     needs: fixture
     env:
@@ -47,6 +49,7 @@ jobs:
           assert "1.38.0-r12" in fixes
           PY
   scan:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: [fixture, investigate]
     uses: ./.github/workflows/container-security.yml
     with:
@@ -54,7 +57,7 @@ jobs:
       patched-alpine-fixture: true
       scanner-image: ${{ needs.fixture.outputs.scanner }}
   verify:
-    if: always() && needs.fixture.result == 'success'
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always() && needs.fixture.result == 'success')
     needs: [fixture, scan]
     runs-on: ubuntu-latest
     env:
@@ -81,14 +84,14 @@ jobs:
           PY
   consolidate-adapter:
     needs: scan
-    if: always()
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always())
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: container-security
       artifact-pattern: quality-report-container-security-*
   verify-adapter:
     needs: [scan, consolidate-adapter]
-    if: always()
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always())
     runs-on: ubuntu-latest
     env:
       GATE: ${{ needs.scan.result }}

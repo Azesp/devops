@@ -7,18 +7,21 @@ permissions:
   contents: read
 jobs:
   smoke:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: Azesp.DevOps.sln
       paired-solutions: true
 
   pack:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/nuget-pack.yml
     with:
       project: smoke-package/SmokePackage.csproj
       verify_smoke_consumer: true
 
   negative-report:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -100,6 +103,7 @@ jobs:
           retention-days: 14
 
   verify-report-artifacts:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: smoke
     runs-on: ubuntu-latest
     steps:
@@ -125,12 +129,14 @@ jobs:
           assert totals == {"total": 5, "passed": 4, "failed": 0, "notExecuted": 1}, totals
           PY
   consolidate-test:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: smoke
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: test
       artifact-pattern: quality-report-test-*
   verify-envelope:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: consolidate-test
     runs-on: ubuntu-latest
     steps:

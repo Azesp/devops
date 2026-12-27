@@ -64,3 +64,10 @@ Verify the new head in #84 and compare the seven-category ZIP with strict-reject
 ## DevOps #84 review 8002641249
 
 Codex interactive, owner-directed, run ID unavailable. Recheck DEV-84-07 through 09 on the latest head using the strict native evidence procedure in docs/detailed-reporting.md. Inspect negative-test-results as well as the seven-category bundle and rejection manifest. Keep DEV-84-06 blocked until technical acceptance and explicitly scoped owner and independent security authorization. No live publisher writes, merge or queue advancement.
+
+## TestOps #13 prerequisite
+Run reporting/test_embedded_contract.py via unittest discovery. Verify a clean wheel-only install and rejection of a modified hash. Before opening the PR, resolve the blocked artifact and SDK actions used by PR validators under Governance #229. Keep consumer pins unchanged pending independent review.
+
+## Issue 60 activation
+
+Keep 10451ef intact. Request independent review of the branch hold before opening the single prerequisite PR. Recheck main, all event triggers and external checks for drift. Do not merge the hold. Replace affected inputs and review the complete graph under Governance #229 before removing guards in a subsequent commit on this same branch. Removal immediately triggers synchronization. Require fresh real checks, exact-head review and authorized merge before consumer adoption. Stop on review or input drift.

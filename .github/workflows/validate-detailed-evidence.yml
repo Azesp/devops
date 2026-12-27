@@ -9,37 +9,44 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build.yml
     with:
       solution: Azesp.DevOps.sln
   test:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: Azesp.DevOps.sln
   coverage:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-coverage.yml
     with:
       project: coverage-smoke/CoverageSmoke.csproj
       line-minimum: '100'
   quality:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-quality.yml
     with:
       solution: smoke/Smoke.csproj
   audit:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-security.yml
     with:
       solution: smoke-package/SmokePackage.csproj
   sbom:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-sbom.yml
     with:
       solution: smoke-package/SmokePackage.csproj
       contract-ref: ${{ github.sha }}
   knowledge:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     # Governance #227 regular merge, used only for producer integration validation.
     uses: Azesp/azesp-governance/.github/workflows/project-knowledge.yml@05ab797f9740a4155999f44cb06e998bdcc165fc
   consolidate:
     needs: [build, test, coverage, quality, audit, sbom, knowledge]
-    if: always()
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always())
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: build test coverage code-quality dependency-security sbom knowledge
@@ -61,6 +68,7 @@ jobs:
           }
         }
   inspect:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: consolidate
     runs-on: ubuntu-latest
     steps:

@@ -7,15 +7,18 @@ permissions:
   contents: read
 jobs:
   project-build:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build.yml
     with:
       solution: smoke/Smoke.csproj
   legacy-slnx:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: test-report.slnx
       artifact-name: legacy-slnx
   project-test:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build-test.yml
     with:
       solution: test-report-smoke/TestReportSmoke.csproj
