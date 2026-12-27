@@ -63,3 +63,7 @@ Codex interactive, owner-directed, run ID unavailable. Review 8002641249 resolve
 
 ## [DevOps #60](https://github.com/Azesp/devops/issues/60) · TestOps #13 prerequisite
 The consolidator embeds the six-wheel CPython 3.12 Linux x64 lock. Installation requires hashes and rejects source builds. Action replacement and independent review remain open before CI adoption.
+
+## Issue 60 development hold
+
+The temporary guard on codex/60-report-wheel-lock prevents all 68 existing jobs across 28 pull_request workflows from running for this branch, including always() consumers. Validate build reports a deliberate failure with no checkout or token permissions. Skips provide no acceptance evidence. The guard must be removed before delivery.

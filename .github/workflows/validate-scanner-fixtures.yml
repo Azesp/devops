@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   fixtures:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

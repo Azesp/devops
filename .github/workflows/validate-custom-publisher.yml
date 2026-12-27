@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   fixture:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -21,6 +22,7 @@ jobs:
           path: fixture/
           if-no-files-found: error
   publish:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: fixture
     uses: ./.github/workflows/custom-report.yml
     with:

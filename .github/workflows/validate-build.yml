@@ -7,18 +7,29 @@ on:
 permissions:
   contents: read
 jobs:
+  dependency-hold:
+    if: github.head_ref == 'codex/60-report-wheel-lock'
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Block integration until independent dependency review
+        run: |
+          echo "::error::DevOps issue 60 dependency review pending. Required validations have not run."
+          exit 1
   build:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-build.yml
     with:
       solution: Azesp.DevOps.sln
       paired-solutions: true
   consolidate:
-    if: always()
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (always())
     needs: build
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: build
   verify:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: consolidate
     runs-on: ubuntu-latest
     steps:
@@ -36,6 +47,7 @@ jobs:
           PY
 
   verify-bundle:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: consolidate
     runs-on: ubuntu-latest
     steps:
@@ -51,9 +63,11 @@ jobs:
           PY
 
   negative:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/validate-build-failure.yml
 
   verify-bundle-security:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

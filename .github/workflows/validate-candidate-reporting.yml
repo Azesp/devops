@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   produce:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/52-multi-artifact-reporting'
+    if: github.head_ref != 'codex/60-report-wheel-lock' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/52-multi-artifact-reporting')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -59,6 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   verify:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: produce
     strategy:
       fail-fast: false

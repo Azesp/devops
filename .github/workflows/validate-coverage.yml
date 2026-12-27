@@ -7,11 +7,13 @@ permissions:
   contents: read
 jobs:
   coverage:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-coverage.yml
     with:
       project: coverage-smoke/CoverageSmoke.csproj
 
   negative:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -50,12 +52,14 @@ jobs:
           PY
 
   consolidate-coverage:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: coverage
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: coverage
       artifact-pattern: quality-report-coverage-*
   verify-envelope:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: consolidate-coverage
     runs-on: ubuntu-latest
     steps:

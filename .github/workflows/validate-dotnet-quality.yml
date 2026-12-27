@@ -8,10 +8,12 @@ permissions:
   contents: read
 jobs:
   quality:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     uses: ./.github/workflows/dotnet-quality.yml
     with:
       solution: smoke/Smoke.csproj
   verify:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: quality
     runs-on: ubuntu-latest
     steps:
@@ -31,12 +33,14 @@ jobs:
               json.loads(report.read_text())
           PY
   consolidate-quality:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: quality
     uses: ./.github/workflows/consolidated-report.yml
     with:
       expected-categories: code-quality
       artifact-pattern: quality-report-code-quality-*
   verify-envelope:
+    if: github.head_ref != 'codex/60-report-wheel-lock'
     needs: consolidate-quality
     runs-on: ubuntu-latest
     steps:
