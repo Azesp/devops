@@ -60,3 +60,6 @@ Codex interactive, owner-directed, run ID unavailable. DEV-84-03 and DEV-84-04 n
 ## DevOps #84 strict native evidence
 
 Codex interactive, owner-directed, run ID unavailable. Review 8002641249 resolved DEV-84-01 through 05 in original scope. DEV-84-07 through 09 add native test, knowledge phase and analyzer, audit and SBOM validation. Local tests passed 83/83. Bundle 17689481104 passed before and after 89 rejected mutations. Independent review and DEV-84-06 remain outstanding.
+
+## [DevOps #60](https://github.com/Azesp/devops/issues/60) · TestOps #13 prerequisite
+The consolidator embeds the six-wheel CPython 3.12 Linux x64 lock. Installation requires hashes and rejects source builds. Action replacement and independent review remain open before CI adoption.

@@ -64,3 +64,6 @@ Verify the new head in #84 and compare the seven-category ZIP with strict-reject
 ## DevOps #84 review 8002641249
 
 Codex interactive, owner-directed, run ID unavailable. Recheck DEV-84-07 through 09 on the latest head using the strict native evidence procedure in docs/detailed-reporting.md. Inspect negative-test-results as well as the seven-category bundle and rejection manifest. Keep DEV-84-06 blocked until technical acceptance and explicitly scoped owner and independent security authorization. No live publisher writes, merge or queue advancement.
+
+## TestOps #13 prerequisite
+Run reporting/test_embedded_contract.py via unittest discovery. Verify a clean wheel-only install and rejection of a modified hash. Before opening the PR, resolve the blocked artifact and SDK actions used by PR validators under Governance #229. Keep consumer pins unchanged pending independent review.

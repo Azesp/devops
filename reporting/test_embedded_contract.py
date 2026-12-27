@@ -15,3 +15,13 @@ class EmbeddedContractTests(unittest.TestCase):
         for path, body in matches:
             actual = "\n".join(line[10:] for line in body.splitlines()) + "\n"
             self.assertEqual(actual, (root / path).read_text().rstrip() + "\n", path)
+
+    def test_report_lock(self):
+        root = Path(__file__).resolve().parent.parent
+        lines = (root / "reporting/requirements.txt").read_text().splitlines()
+        self.assertEqual(lines[:2], ["--require-hashes", "--only-binary=:all:"])
+        self.assertEqual({line.split("==")[0] for line in lines[2:]}, {
+            "attrs", "jsonschema", "jsonschema-specifications", "referencing",
+            "rpds-py", "typing_extensions"})
+        for line in lines[2:]:
+            self.assertRegex(line, r"^[\w.-]+==[\d.]+ --hash=sha256:[a-f0-9]{64}$")
